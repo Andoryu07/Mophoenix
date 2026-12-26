@@ -11,7 +11,7 @@ struct Game {
     std::string path;
     std::string file;  // name without folder
     std::string title;
-    std::string vendor;
+    std::string version; // the file name without technical tags, to tell versions apart
     bool uses3D = false;
     int device = 0;    // suggested phone model
 };

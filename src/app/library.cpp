@@ -76,13 +76,13 @@ void Library::refresh() {
         try {
             Executable exe(std::move(data));
             g.title = exe.info.title;
-            g.vendor = exe.info.vendor;
             g.uses3D = exe.info.uses3D;
             g.device = guessDevice(g.file, exe.info);
         } catch (const Error&) {
             continue;
         }
-        if (g.title.empty()) g.title = titleFromFile(g.file);
+        g.version = titleFromFile(g.file);
+        if (g.title.empty()) g.title = g.version;
         games_.push_back(std::move(g));
     }
     std::sort(games_.begin(), games_.end(), [](const Game& a, const Game& b) {
