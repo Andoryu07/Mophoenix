@@ -56,6 +56,7 @@ add_library(mophoenix_app STATIC
     src/app/frontend.cpp
     src/app/library.cpp
     src/app/network.cpp
+    src/app/online.cpp
     src/app/painter.cpp
     src/app/session.cpp
     src/app/settings.cpp)
@@ -126,6 +127,9 @@ add_test(NAME installers COMMAND installer_tests)
 add_executable(network_tests tests/network_tests.cpp)
 target_link_libraries(network_tests PRIVATE mophoenix_app)
 add_test(NAME network COMMAND network_tests)
+add_executable(online_tests tests/online_tests.cpp)
+target_link_libraries(online_tests PRIVATE mophoenix_app)
+add_test(NAME online COMMAND online_tests)
 add_executable(app_tests tests/app_tests.cpp)
 target_link_libraries(app_tests PRIVATE mophoenix_app)
 add_test(NAME app COMMAND app_tests)
