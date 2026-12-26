@@ -66,7 +66,7 @@ Games, saves, states and screenshots are in `%APPDATA%\Mophoenix` on Windows and
 
 ## Linux
 
-Install the `.deb`, or unpack the `.tar.gz` and run `usr/bin/mophoenix` (it needs SDL2). The Linux version has a simpler library.
+Install the `.deb`, or unpack the `.tar.gz` and run `bin/mophoenix` inside it (it needs SDL2). The Linux version has a simpler library.
 
 ## Building
 
