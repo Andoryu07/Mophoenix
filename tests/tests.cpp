@@ -450,6 +450,42 @@ static void testBluetooth() {
     }
 }
 
+// Settings and flags are at the end of a state. Whatever is written over them,
+// loading either refuses it or leaves something that can go on.
+static void testDamagedStates() {
+    Archive odd(true, Bytes{190, 0, 1});
+    bool flags[3];
+    for (bool& f : flags) odd.io(f);
+    u8 raw[3];
+    std::memcpy(raw, flags, 3);
+    CHECK(raw[0] == 1 && raw[1] == 0 && raw[2] == 1);
+
+    Asm a;
+    a.label("again");
+    a.call("vFlipScreen", 0u);
+    a.jump("again");
+    Rig r(a.build());
+    CHECK(r.play(100));
+    const Bytes state = r.m->saveState();
+    int loaded = 0;
+    for (size_t i = 1; i <= 1400; i++) {
+        Bytes bad = state;
+        bad[bad.size() - i] = 190;
+        try {
+            r.m->loadState(bad);
+            loaded++;
+        } catch (const Error&) {
+        }
+        try {
+            r.m->run(50);
+        } catch (const Error&) {
+        }
+    }
+    CHECK(loaded > 100);
+    r.m->loadState(state);
+    CHECK(r.play(100));
+}
+
 static void testDamagedGames() {
     const Bytes demo = buildDemo();
     u32 seed = 12345;
@@ -478,7 +514,7 @@ int main() {
         {"arithmetic", testArithmetic}, {"control flow", testControlFlow}, {"memory and heap", testMemoryAndHeap},
         {"strings", testStrings}, {"end of program", testTasksEndProgram}, {"missing function", testMissingFunction},
         {"loader", testLoader}, {"cipher", testCipher}, {"zip", testZip}, {"png", testPng}, {"audio", testAudio},
-        {"demo game", testDemoGame}, {"save files", testSaveFiles}, {"bluetooth", testBluetooth}, {"damaged games", testDamagedGames},
+        {"demo game", testDemoGame}, {"save files", testSaveFiles}, {"bluetooth", testBluetooth}, {"damaged states", testDamagedStates}, {"damaged games", testDamagedGames},
     };
     return runTests(tests);
 }
