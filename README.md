@@ -58,6 +58,15 @@ Games with a Bluetooth or infrared mode for two players work between two copies 
 
 To try it, use Twin Paddles. Connecting to real phones or over the internet is not possible.
 
+## Online games
+
+Some games fetch or send high scores, or play against others through a server. Mophoenix connects them to the internet as the phones did, but asks you first.
+
+- **You decide.** Before a game connects anywhere, Mophoenix shows where it wants to go. Your answer counts for that server until you leave the game. To switch this off for all games, choose **Menu → Online → Never connect** in the library.
+- **The servers of the time are most likely gone**, and their addresses may belong to somebody else today. The game then says that it could not connect, or gets an answer it does not understand.
+- **Replacement servers:** if you know a server that does the same job, or run one yourself, open **Menu → Online → Replacement servers** and add a line such as `www.old-server.com = new-server.org:8080`.
+- The connections are not encrypted, so do not enter a password that you use elsewhere. Secure addresses (`https`) and text messages (SMS) do not work.
+
 ## When a game does not look or run right
 
 - **Wrong size or missing graphics:** many games were made for one phone. Try another one under **Menu → Phone model**.
@@ -77,7 +86,8 @@ To try it, use Twin Paddles. Connecting to real phones or over the internet is n
 | Installers for Symbian (`.sis`) and Pocket PC (`.cab`) | New in 0.6.0. The game is taken out, nothing in the installer is run. Tried only with installers made for testing so far |
 | Installers for Symbian 9 and later, and `.exe` installers | No |
 | Two players over Bluetooth or infrared | New in 0.7.0. Between two copies of Mophoenix, see [Playing together](#playing-together). Tried only with our own small game so far, not with real ones |
-| Games for more than two over Bluetooth, online features | No |
+| Online features (TCP, UDP and web requests) | New. See [Online games](#online-games). Tried only with test servers so far, not with real games |
+| Games for more than two over Bluetooth, text messages (SMS) | No |
 
 This is a young project that has been tried with few commercial games so far. Reports are welcome.
 
