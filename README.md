@@ -13,7 +13,7 @@ mophun was a game platform for phones such as the Sony Ericsson T300, T310 and T
 ## Getting started on Windows
 
 1. Download `Mophoenix-Setup-….exe` from the [latest release](https://github.com/Andoryu07/Mophoenix/releases/latest) and run it. It needs Windows 10 or 11 and no administrator rights. The setup is not signed, so Windows may warn about an unknown publisher: choose **More info**, then **Run anyway**.
-2. Start Mophoenix. A small free game, Star Catcher, is there to try.
+2. Start Mophoenix. Two small free games are there to try: Star Catcher, and Twin Paddles for two players.
 3. Drop your own `.mpn` files into the window. Archives (`.zip`) and phone installers (`.sis`, `.cab`) with games inside work too. Click a game to pick it, and once more to play.
 
 Mophoenix comes without commercial games. Please use games that you own.
@@ -43,6 +43,21 @@ The bar at the bottom always shows which keys do something. In menus, use the ar
 | F12 | Screenshot |
 | Esc | Back to the library |
 
+## Playing together
+
+Games with a Bluetooth or infrared mode for two players work between two copies of Mophoenix. They connect over the local network, so no Bluetooth adapter is needed.
+
+1. Both players start the same game, on two computers in the same network or in two Mophoenix windows on one computer.
+2. One player lets the game wait for the other. Games call this server, host or similar.
+3. The other player chooses to join in the game, and picks the first one from the list that appears.
+
+- **Windows may ask about the firewall** the first time you wait for a player. Allow it, or the other computer cannot reach you. If the computers do not find each other, check there that Mophoenix may use the kind of network you are in, private or public.
+- To play on one computer only, choose **Menu → Play together → This computer only** in the library. Windows does not ask then.
+- Mophoenix listens on the network only while a game waits for a player. Others who search see the name of your computer and of the game. The connection is not encrypted, so use it in networks you trust.
+- Save states and fast forward are off while two play together.
+
+To try it, use Twin Paddles. Connecting to real phones or over the internet is not possible.
+
 ## When a game does not look or run right
 
 - **Wrong size or missing graphics:** many games were made for one phone. Try another one under **Menu → Phone model**.
@@ -61,7 +76,8 @@ The bar at the bottom always shows which keys do something. In menus, use the ar
 | Packed Symbian and Pocket PC versions (`.mpn`) | New in 0.5.0. Tried only with games packed for testing so far, not with real releases. Some may be encrypted with a key that is not known |
 | Installers for Symbian (`.sis`) and Pocket PC (`.cab`) | New in 0.6.0. The game is taken out, nothing in the installer is run. Tried only with installers made for testing so far |
 | Installers for Symbian 9 and later, and `.exe` installers | No |
-| Bluetooth, online features | No |
+| Two players over Bluetooth or infrared | New. Between two copies of Mophoenix, see [Playing together](#playing-together). Tried only with our own small game so far, not with real ones |
+| Games for more than two over Bluetooth, online features | No |
 
 This is a young project that has been tried with few commercial games so far. Reports are welcome.
 
@@ -86,9 +102,9 @@ ctest --test-dir build -C Release
 | Folder | |
 | --- | --- |
 | `src/core` | The emulator, without any dependencies |
-| `src/app` | The interface with its font and icons, the library and the real-time session |
+| `src/app` | The interface with its font and icons, the library, the real-time session and the connection between players |
 | `src/win`, `src/sdl` | The windows that show the interface on each system |
-| `tools` | `mpnrun`, which runs a game without a window; the assembler, the demo game and the icons |
+| `tools` | `mpnrun`, which runs a game without a window; the assembler, the free games and the icons |
 | `tests` | Tests, which need no game files |
 
 ## Credits
