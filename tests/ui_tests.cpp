@@ -1,6 +1,7 @@
 // Tests of the interface: a made-up host presses keys and clicks. With a
 // folder as argument, pictures of the screens are written there.
 #include <filesystem>
+#include <functional>
 #include <thread>
 
 #include "asm.h"
@@ -48,9 +49,16 @@ struct Fixture {
     FakeHost host;
     std::unique_ptr<Frontend> ui;
     int w = 402, h = 360;
-    explicit Fixture(bool fresh = true) {
-        if (fresh) std::filesystem::remove_all(kHome);
-        ui = std::make_unique<Frontend>(host, kHome, keyboard(), "1.2.3");
+    explicit Fixture(bool fresh = true, const std::string& home = kHome) {
+        if (fresh) {
+            std::filesystem::remove_all(home);
+            makeDirs(home);
+            Settings s(home + "/settings.ini");
+            s.set("paddlesAdded", 1); // most tests want just one game
+            s.set("sameComputer", 1);
+        }
+        if (!fileExists(home + "/settings.ini")) throw Error("The tests need their settings."); // they must not reach out
+        ui = std::make_unique<Frontend>(host, home, keyboard(), "1.2.3");
     }
     void addGame(const char* name, const Bytes& data) { ui->library().addFile(name, data), draw(); }
     const Frontend::Frame& draw() { return ui->draw(w, h); }
@@ -320,10 +328,80 @@ static void testSizes() {
     }
 }
 
+// Two complete programs find each other and play.
+static void testTogether() {
+    Fixture one, two(true, std::string(kHome) + "-2");
+    one.w = 402, two.w = 402;
+    auto until = [&](const std::function<bool()>& f) {
+        for (int i = 0; i < 500; i++) {
+            one.ui->tick(), two.ui->tick();
+            if (f()) return true;
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        return false;
+    };
+    auto hold = [&](Fixture& f, int code, int ms) {
+        f.ui->keyDown(code, code == 13 ? Nav::Enter : code == 1002 ? Nav::Down : Nav::None, false);
+        const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
+        until([&] { return std::chrono::steady_clock::now() > end; });
+        f.ui->keyUp(code);
+    };
+    using Step = Connection::Step;
+    for (Fixture* f : {&one, &two}) {
+        const std::string id = f->ui->library().addFile("Twin Paddles.mpn", buildPaddles());
+        f->ui->play(id);
+        CHECK_EQ(f->host.title, "Twin Paddles");
+    }
+    hold(one, 1002, 150), hold(one, 1002, 100); // down: "Find a player"
+    hold(one, 13, 150);
+    CHECK(until([&] { return one.ui->connection() == Step::Searching && one.ui->menuOpen(); }));
+    one.shot("players-none");
+    one.key(Nav::Esc);
+    CHECK(until([&] { return one.ui->connection() == Step::Closed; }));
+    CHECK(!one.ui->menuOpen());
+    CHECK(one.ui->session() != nullptr); // the game goes on
+
+    hold(two, 13, 150);
+    CHECK(until([&] { return two.ui->connection() == Step::Waiting; }));
+    two.shot("player-waiting");
+    two.key(Nav::Esc);
+    CHECK(until([&] { return two.ui->connection() == Step::Closed; }));
+    CHECK(two.ui->session() != nullptr);
+    hold(two, 1, 100);
+    hold(two, 13, 150);
+    CHECK(until([&] { return two.ui->connection() == Step::Waiting; }));
+    hold(one, 13, 150);
+    int place = -1; // in the list, which other tests may be in as well
+    CHECK(until([&] {
+        const auto c = one.ui->session()->connection();
+        const std::vector<Player> found = c ? c->players() : std::vector<Player>();
+        for (size_t i = 0; i < found.size(); i++)
+            if (found[i].game == "Twin Paddles") place = int(i);
+        return place >= 0 && one.ui->menuOpen();
+    }));
+    one.key(Nav::End), one.key(Nav::Home); // never stops at the line below the players
+    one.shot("players");
+    for (int i = 0; i < place; i++) one.key(Nav::Down);
+    one.key(Nav::Enter);
+    CHECK(until([&] { return one.ui->connection() == Step::Open && two.ui->connection() == Step::Open; }));
+    CHECK(!one.ui->menuOpen());
+    hold(one, 1003, 400), hold(two, 1004, 300);
+    one.shot("together-1"), two.shot("together-2");
+    const std::vector<Color> before = one.ui->session()->picture().pixels;
+    hold(two, 1004, 300);
+    CHECK(one.ui->session()->picture().pixels != before);
+    one.key(Nav::F5);
+    CHECK(!one.ui->session()->hasState()); // would leave the other player behind
+    two.ui->leaveGame();
+    CHECK(until([&] { return one.ui->connection() == Step::Closed; }));
+    CHECK(one.ui->session()->status() == Session::Status::Running);
+    one.shot("player-left");
+}
+
 int main(int argc, char** argv) {
     if (argc > 1) g_pictures = argv[1];
     const std::pair<const char*, void (*)()> tests[] = {
-        {"font", testFont}, {"library", testLibrary}, {"menus", testMenus}, {"game", testGame}, {"controls", testControls}, {"sizes", testSizes},
+        {"font", testFont}, {"library", testLibrary}, {"menus", testMenus}, {"game", testGame}, {"controls", testControls}, {"sizes", testSizes}, {"together", testTogether},
     };
     return runTests(tests);
 }

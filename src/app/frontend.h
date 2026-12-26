@@ -90,6 +90,7 @@ public:
     bool menuOpen() const { return !menus_.empty(); }
     bool dialogOpen() const { return dialog_ != nullptr; }
     bool listening() const { return listening_; }
+    Connection::Step connection() const { return step_; }
     const Bindings& keys() const { return keys_; }
     const Bindings& pads() const { return padKeys_; }
 
@@ -105,6 +106,7 @@ private:
         std::string title;
         std::function<std::vector<Item>()> items;
         int selected = 0, first = 0;
+        bool players = false; // closing it gives up the search
     };
     struct Dialog {
         Icon icon;
@@ -135,6 +137,7 @@ private:
     int drawKeys(Painter& p, Bindings& b, int x, int y, int right, bool pad);
     void drawMenu(Painter& p, int bottom);
     void drawDialog(Painter& p, int bottom);
+    void drawWaiting(Painter& p, int bottom);
     std::vector<Softkey> softkeys();
     void hot(const Box& b, Action0 left, Action0 right = nullptr) { hots_.push_back({b, std::move(left), std::move(right)}); }
     bool over(const Box& b) const { return !covered_ && b.has(mouseX_, mouseY_); }
@@ -166,6 +169,12 @@ private:
     void saveState(bool load);
     void screenshot();
     void togglePause();
+    void watchConnection();
+    void choosePlayer();
+    void giveUp();
+    bool waiting() const { return step_ == Connection::Step::Waiting || step_ == Connection::Step::Connecting; }
+    bool together() const { return step_ == Connection::Step::Open; }
+    int dots() const; // 1 to 3, by the time
     void toggleFullscreen();
     void sync(); // tells the game what it may hear and whether it runs
     int deviceFor(const Game& g) const;
@@ -194,6 +203,9 @@ private:
     int tabKey_ = 0;     // the code of Tab, which plays fast
     bool listening_ = false, userPaused_ = false, minimised_ = false, padConnected_ = false;
     std::set<int> down_, pads_;
+    std::shared_ptr<Connection> connection_; // of the running game
+    Connection::Step step_ = Connection::Step::Closed;
+    int shownDots_ = 0;
     std::string toast_, clock_;
     std::chrono::steady_clock::time_point toastUntil_{};
 };

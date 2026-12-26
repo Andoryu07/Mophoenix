@@ -41,6 +41,13 @@ Frontend::Frontend(Host& host, const std::string& root, std::vector<Codes> keys,
         } catch (const Error&) {
         }
     }
+    if (!settings_.get("paddlesAdded", 0)) {
+        settings_.set("paddlesAdded", 1);
+        try {
+            library_.addFile("Twin Paddles.mpn", buildPaddles());
+        } catch (const Error&) {
+        }
+    }
 }
 
 Frontend::~Frontend() { leaveGame(); }
@@ -84,7 +91,7 @@ const Frontend::Frame& Frontend::draw(int width, int height) {
     s.resetClip();
     s.clear(t.back);
     hots_.clear();
-    const bool modal = dialog_ || !menus_.empty(), bare = view_ == View::Game && host_.fullscreen();
+    const bool front = dialog_ || !menus_.empty(), modal = front || (view_ == View::Game && waiting()), bare = view_ == View::Game && host_.fullscreen();
     covered_ = modal;
     frame_.canvas = &s;
     frame_.hasGame = view_ == View::Game && session_;
@@ -98,7 +105,8 @@ const Frontend::Frame& Frontend::draw(int width, int height) {
         hots_.clear();
         const int bottom = height - kSoftHeight;
         if (dialog_) drawDialog(p, bottom);
-        else drawMenu(p, bottom);
+        else if (front) drawMenu(p, bottom);
+        else drawWaiting(p, bottom);
     }
     if (!bare || modal) drawSoftkeys(p);
     if (!modal && std::chrono::steady_clock::now() < toastUntil_) {
@@ -127,6 +135,7 @@ void Frontend::drawStatus(Painter& p) {
     });
     int left = 40;
     if (padConnected_) p.icon(left + 2, 4, Icon::Gamepad, t.back), left += 21;
+    if (together()) p.icon(left + 2, 2, Icon::Bluetooth, t.back), left += 13;
 
     int right = p.s.width - 4;
     clock_ = format("%H:%M");
@@ -188,6 +197,7 @@ std::vector<Frontend::Softkey> Frontend::softkeys() {
         v.push_back({"Esc", dialog_->no, [this] { answer(false); }});
         return v;
     }
+    if (view_ == View::Game && waiting() && menus_.empty()) return {{"Esc", "Cancel", [this] { giveUp(); }}};
     if (!menus_.empty())
         return {{"Enter", "Select", [this] { chooseItem(menus_.back().selected); }}, {"Esc", menus_.size() > 1 ? "Back" : "Close", [this] { back(); }}};
     if (view_ == View::Controls)
@@ -201,8 +211,8 @@ std::vector<Frontend::Softkey> Frontend::softkeys() {
                     {"F3", "Menu", [this] { mainMenu(); }}};
         return {{"Esc", "Library", [this] { leaveGame(); }},
                 {"P", userPaused_ ? "Resume" : "Pause", [this] { togglePause(); }},
-                {"F5", "Save", [this] { saveState(false); }},
-                {"F8", "Load", [this] { saveState(true); }, session_->hasState()},
+                {"F5", "Save", [this] { saveState(false); }, !together()},
+                {"F8", "Load", [this] { saveState(true); }, !together() && session_->hasState()},
                 {"F2", "Keys", [this] { openControls(); }},
                 {"F3", "Menu", [this] { mainMenu(); }}};
     }
@@ -551,9 +561,10 @@ void Frontend::drawMenu(Painter& p, int bottom) {
     const Theme& t = p.t;
     Menu& m = menus_.back();
     const std::vector<Item> items = m.items();
-    m.selected = clampv(m.selected, 0, std::max(0, int(items.size()) - 1));
+    m.selected = clampv(m.selected, 0, std::max(0, int(items.size()) - (m.players ? 2 : 1))); // the last line there only says that it searches
     int w = Painter::width(m.title, true) + 12;
     for (const Item& i : items) w = std::max(w, 56 + Painter::width(i.label) + (i.value.empty() ? 0 : Painter::width(i.value) + 10));
+    if (m.players) w = std::max(w, 150); // steady while it searches
     w = std::min(w, p.s.width - 14);
     const int visible = std::min(int(items.size()), std::max(1, (bottom - 14 - 26) / kItem));
     if (m.selected < m.first) m.first = m.selected;
@@ -579,7 +590,7 @@ void Frontend::drawMenu(Painter& p, int bottom) {
             p.icon(row.x + 15 + (13 - std::min(13, g.width)) / 2, row.y + (kItem - g.height) / 2, shown, c);
         }
         int right = row.right() - 6;
-        if (item.more) p.icon(right - 3, row.y + 4, Icon::Right, c), right -= 9;
+        if (item.more && item.run) p.icon(right - 3, row.y + 4, Icon::Right, c), right -= 9;
         if (!item.value.empty()) {
             const int vw = Painter::width(item.value);
             p.text(right - vw + 1, row.y + 1, item.value, active ? t.soft : t.mid);
@@ -607,8 +618,25 @@ void Frontend::drawDialog(Painter& p, int bottom) {
     hot(b, nullptr);
 }
 
+void Frontend::drawWaiting(Painter& p, int bottom) {
+    const Theme& t = p.t;
+    const int w = std::min(236, p.s.width - 16);
+    const bool joining = step_ == Connection::Step::Connecting, near = settings_.get("sameComputer", 0) != 0;
+    const std::string text = joining ? "Connecting to “" + connection_->partner() + "”."
+                                     : "Your friend starts this game " + std::string(near ? "in a second Mophoenix window" : "on the same network") +
+                                           ", chooses to join and picks “" + computerName() + "” from the list.";
+    const std::vector<std::string> lines = Painter::wrap(text, w - 34);
+    const int h = 14 + 12 + std::max(int(lines.size()) * 12, 11);
+    const Box b = {(p.s.width - w) / 2, std::max(4, (bottom - h) / 2), w, h};
+    p.popup(b, (joining ? "Connecting" : "Waiting for a player") + std::string(size_t(dots()), '.'));
+    p.icon(b.x + 10, b.y + 21, Icon::Bluetooth, t.ink);
+    int y = b.y + 19;
+    for (const std::string& line : lines) p.text(b.x + 27, y, line, t.ink, false, w - 32), y += 12;
+    hot(b, nullptr);
+}
+
 void Frontend::openMenu(std::string title, std::function<std::vector<Item>()> items) {
-    menus_.push_back({std::move(title), std::move(items), 0, 0});
+    menus_.push_back({std::move(title), std::move(items)});
     const std::vector<Item> now = menus_.back().items();
     for (size_t i = 0; i < now.size(); i++)
         if (now[i].ticked) menus_.back().selected = int(i);
@@ -717,6 +745,12 @@ void Frontend::mainMenu() {
                                  settings_.set("systemMusic", i);
                                  host_.musicChanged();
                              });
+                         }});
+        }
+        if (!session_) {
+            const int near = settings_.get("sameComputer", 0) ? 1 : 0;
+            v.push_back({Icon::Bluetooth, "Play together", near ? "This computer" : "Same network", true, false, [this, near] {
+                             choices("Find players on", {"The same network", "This computer only"}, near, [this](int i) { settings_.set("sameComputer", i); });
                          }});
         }
         v.push_back({Icon::Full, "Full screen", "F11", false, false, [this] { toggleFullscreen(); }});
@@ -862,6 +896,8 @@ void Frontend::play(const std::string& id) {
         Session::Options o;
         o.device = deviceFor(g);
         o.maxFps = std::max(1, settings_.get("fps." + g.id, 30));
+        o.reach = settings_.get("sameComputer", 0) ? Connection::Reach::ThisComputer : Connection::Reach::Network;
+        o.playerName = computerName();
         o.changed = [this] { host_.gameChanged(); };
         o.vibrate = [this](int ms) { host_.vibrate(ms); };
         session_ = std::make_unique<Session>(library_, g, o);
@@ -888,6 +924,8 @@ void Frontend::leaveGame() {
         if (!blank) library_.storePicture(session_->game(), p), thumbs_.erase(session_->game().id);
     }
     session_.reset();
+    connection_.reset();
+    step_ = Connection::Step::Closed;
     view_ = View::Library;
     down_.clear();
     host_.setTitle("");
@@ -903,7 +941,7 @@ void Frontend::sync() {
         if (playing) {
             keys_.apply(down_, in);
             padKeys_.apply(pads_, in);
-            fast = (down_.count(tabKey_) && keys_.owner(tabKey_) < 0) || (pads_.count(PadRT) && padKeys_.owner(PadRT) < 0);
+            fast = !together() && ((down_.count(tabKey_) && keys_.owner(tabKey_) < 0) || (pads_.count(PadRT) && padKeys_.owner(PadRT) < 0));
         }
         session_->setInput(in);
         session_->setFast(fast);
@@ -917,8 +955,53 @@ void Frontend::togglePause() {
     sync();
 }
 
+int Frontend::dots() const { return 1 + int(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count() / 400 % 3); }
+
+// Shows what the game's connection to the second player needs or says.
+void Frontend::watchConnection() {
+    using Step = Connection::Step;
+    const std::shared_ptr<Connection> now = session_ ? session_->connection() : nullptr;
+    const Step before = now == connection_ ? step_ : Step::Closed;
+    const bool fresh = now != connection_;
+    connection_ = now;
+    step_ = now ? now->step() : Step::Closed;
+    if (step_ == Step::Searching) {
+        const bool open = std::any_of(menus_.begin(), menus_.end(), [](const Menu& m) { return m.players; });
+        if (fresh) choosePlayer();
+        else if (!open) giveUp();
+    }
+    if (step_ != before || (fresh && now)) {
+        if (step_ == Step::Open) toast("Playing with “" + now->partner() + "”");
+        if (step_ == Step::Closed && now->left()) toast("The other player has left");
+        if (step_ == Step::Closed && !now->problem().empty()) toast(now->problem());
+        sync();
+    }
+    if ((waiting() || step_ == Step::Searching) && dots() != shownDots_) shownDots_ = dots(), redraw();
+}
+
+void Frontend::choosePlayer() {
+    openMenu("Players nearby", [this] {
+        std::vector<Item> v;
+        if (!connection_) return std::vector<Item>{{Icon::Bluetooth, "Nobody", "", true, false, nullptr}};
+        for (const Player& p : connection_->players())
+            v.push_back({Icon::Phone, p.name, p.game == session_->game().title ? "" : p.game, false, false, [this, id = p.id] {
+                             if (connection_) connection_->join(id);
+                         }});
+        v.push_back({Icon::Bluetooth, "Searching" + std::string(size_t(dots()), '.'), "", true, false, nullptr});
+        return v;
+    });
+    menus_.back().players = true;
+}
+
+void Frontend::giveUp() {
+    if (connection_) connection_->close();
+    watchConnection();
+    sync();
+}
+
 void Frontend::saveState(bool load) {
     if (!session_) return;
+    if (together()) return toast("Not possible while playing together");
     try {
         if (load) session_->loadState();
         else session_->saveState();
@@ -970,6 +1053,10 @@ void Frontend::keyDown(int code, Nav nav, bool repeat) {
     if (!menus_.empty()) return menuKey(repeat && nav != Nav::Up && nav != Nav::Down ? Nav::None : nav);
     if (view_ == View::Controls) return repeat ? void() : controlsKey(code, nav);
     if (nav == Nav::F11) return repeat ? void() : toggleFullscreen();
+    if (view_ == View::Game && waiting()) {
+        if (nav == Nav::Esc && !repeat) giveUp();
+        return;
+    }
     if (view_ == View::Library) return libraryKey(nav, repeat);
     if (repeat) return;
     if (nav == Nav::Tab) tabKey_ = code;
@@ -1006,6 +1093,7 @@ void Frontend::setPads(const std::set<int>& pads, bool connected) {
         return redraw();
     }
     sync();
+    if (waiting()) return pressed(PadB) || pressed(PadBack) ? giveUp() : void();
     if (pressed(PadStart) && padKeys_.owner(PadStart) < 0) togglePause();
     if (pressed(PadBack) && padKeys_.owner(PadBack) < 0) leaveGame();
 }
@@ -1066,6 +1154,7 @@ void Frontend::wheel(int steps) {
 }
 
 void Frontend::tick() {
+    watchConnection();
     if (toastUntil_ != std::chrono::steady_clock::time_point{} && std::chrono::steady_clock::now() >= toastUntil_) toastUntil_ = {}, redraw();
     if (view_ != View::Game || !host_.fullscreen())
         if (clock_ != format("%H:%M")) redraw();
