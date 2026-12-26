@@ -25,9 +25,11 @@ Mophoenix comes without commercial games. Please use games that you own.
 | Fire / OK | Enter, Space or Z | A |
 | Second fire | X or Ctrl | B |
 | Select / menu | C or Shift | X |
-| 0–9, *, # | Number keys, number pad, `-` and `=` | shoulder buttons for * and # (Windows) |
+| 0–9, *, # | Number keys, number pad, `-` and `=` | shoulder buttons for * and # |
 
-On Windows you can change the keys under **Options → Controls**.
+To change them, click **Controls** (or press F2 on Linux). Click a button on the picture of the phone, then press the key or gamepad button that should work it.
+
+![Changing the controls](docs/controls.png)
 
 | Key | |
 | --- | --- |
@@ -52,9 +54,9 @@ On Windows you can change the keys under **Options → Controls**.
 | Encrypted games for Sony Ericsson phones | Yes |
 | Sound effects, tones, MIDI music | Yes |
 | Saves and save states | Yes |
-| 3D games | Not yet |
+| 3D games | New in 0.2.0. Tried only with a test scene so far, not with real games |
 | Packed Symbian and Pocket PC versions | Not yet |
-| Tracker music, Bluetooth, online features | No |
+| Tracker music (used by some 3D games), Bluetooth, online features | No |
 
 This is a young project that has been tried with few commercial games so far. Reports are welcome.
 
@@ -64,7 +66,7 @@ Games, saves, states and screenshots are in `%APPDATA%\Mophoenix` on Windows and
 
 ## Linux
 
-Install the `.deb`, or unpack the `.tar.gz` and run `usr/bin/mophoenix` (it needs SDL2). The Linux version has a simpler, keyboard-driven library.
+Install the `.deb`, or unpack the `.tar.gz` and run `usr/bin/mophoenix` (it needs SDL2). The Linux version has a simpler library.
 
 ## Building
 
