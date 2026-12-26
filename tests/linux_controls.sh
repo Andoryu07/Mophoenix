@@ -1,6 +1,6 @@
 #!/bin/sh
-# Changes a key in the Linux program with the mouse, the way a user would, and
-# plays a game with it. Needs xvfb, xdotool and imagemagick.
+# Uses the menu and changes a key in the Linux program, the way a user would, and
+# plays a game. Needs xvfb, xdotool and imagemagick.
 # Usage: xvfb-run -s "-screen 0 1024x768x24" tests/linux_controls.sh PROGRAM GAME.mpn PICTURES
 set -eu
 program=$1 game=$2 pictures=$3
@@ -18,9 +18,15 @@ shot() { import -window "$window" "$pictures/$1.png"; }
 expect() { grep -qx "$1" "$MOPHOENIX_HOME/settings.ini" || { echo "Expected $1, but the settings are:"; cat "$MOPHOENIX_HOME/settings.ini"; exit 1; }; }
 
 shot library
-click 642 69 # Controls
+press F3
+shot menu
+press 1 # backlight
+press 2 # ice blue
+expect 'backlight=1'
+press Escape
+click 440 704 # Keys
 shot controls
-click 178 354 # the middle of the phone's joystick
+click 198 359 # the middle of the phone's joystick
 shot waiting
 press k
 expect 'key.fire=13,32,122,107'
@@ -28,7 +34,7 @@ xdotool keydown k
 sleep 0.4
 shot pressed
 xdotool keyup k
-click 178 312 # up
+click 198 310 # up
 press k
 expect 'key.fire=13,32,122'
 expect 'key.up=1073741906,107'

@@ -86,7 +86,7 @@ jobs:
           build/bin/makedemo --3d /tmp/scene3d.mpn
           mophoenix /tmp/scene3d.mpn --quit-after 3000
           cp "$(ls -t /tmp/mophoenix/screenshots/*.png | head -n 1)" shot/scene3d.png
-      - name: Change a key with the mouse
+      - name: Use the menu and change a key
         timeout-minutes: 3
         run: xvfb-run -a -s "-screen 0 1024x768x24" sh tests/linux_controls.sh mophoenix /tmp/demo.mpn shot
       - name: Memory checks
