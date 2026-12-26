@@ -30,6 +30,15 @@ Session::Session(const Library& library, const Game& game, Options options)
         connection_ = made;
         return made;
     };
+    if (options_.online)
+        c.online = [this](const OnlineRequest& r) {
+            auto made = std::make_shared<Online>(r, options_.servers, options_.version);
+            std::lock_guard<std::mutex> g(shared_);
+            if (allowed_.count(made->place())) made->allow();
+            if (refused_.count(made->place())) made->refuse();
+            online_.push_back(made);
+            return made;
+        };
     makeDirs(c.saveDir);
     machine_ = std::make_unique<Machine>(exe, c);
     publish();
@@ -49,6 +58,31 @@ std::string Session::error() const {
 std::shared_ptr<Connection> Session::connection() const {
     std::lock_guard<std::mutex> g(shared_);
     return connection_;
+}
+
+std::shared_ptr<Online> Session::onlineIn(std::initializer_list<Online::Step> steps) const {
+    std::lock_guard<std::mutex> g(shared_);
+    for (const auto& o : online_)
+        if (std::find(steps.begin(), steps.end(), o->step()) != steps.end()) return o;
+    return nullptr;
+}
+
+void Session::answerOnline(const std::string& place, bool allowed) {
+    std::lock_guard<std::mutex> g(shared_);
+    (allowed ? allowed_ : refused_).insert(place);
+    for (const auto& o : online_)
+        if (o->place() == place) allowed ? o->allow() : o->refuse();
+}
+
+std::string Session::onlineProblem() {
+    std::lock_guard<std::mutex> g(shared_);
+    std::string s;
+    for (auto it = online_.begin(); it != online_.end();) {
+        const bool over = (*it)->step() == Online::Step::Closed;
+        if (over && s.empty()) s = (*it)->problem();
+        it = over ? online_.erase(it) : it + 1;
+    }
+    return s;
 }
 
 Picture Session::picture() const {

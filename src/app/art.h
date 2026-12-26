@@ -15,7 +15,7 @@ void setUiFontFallback(GlyphFallback f);
 
 enum class Icon {
     Joystick, Cube, Speaker, Gamepad, Folder, Phone, Light, Note, Size, Speed, Camera, Trash, Info, Play, Keys, Full, Disk, Plus,
-    Tick, Up, Down, Left, Right, Phoenix, Warning, Bluetooth, Count
+    Tick, Up, Down, Left, Right, Phoenix, Warning, Bluetooth, Globe, Count
 };
 const Glyph& icon(Icon i);
 

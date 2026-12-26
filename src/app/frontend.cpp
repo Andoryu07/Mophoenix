@@ -136,6 +136,7 @@ void Frontend::drawStatus(Painter& p) {
     int left = 40;
     if (padConnected_) p.icon(left + 2, 4, Icon::Gamepad, t.back), left += 21;
     if (together()) p.icon(left + 2, 2, Icon::Bluetooth, t.back), left += 13;
+    if (online_) p.icon(left + 2, 2, Icon::Globe, t.back), left += 15;
 
     int right = p.s.width - 4;
     clock_ = format("%H:%M");
@@ -622,14 +623,17 @@ void Frontend::drawWaiting(Painter& p, int bottom) {
     const Theme& t = p.t;
     const int w = std::min(236, p.s.width - 16);
     const bool joining = step_ == Connection::Step::Connecting, near = settings_.get("sameComputer", 0) != 0;
-    const std::string text = joining ? "Connecting to “" + connection_->partner() + "”."
+    const bool visitors = reaching_ && reaching_->waits();
+    const std::string text = visitors ? "Others can connect to this computer at port " + std::to_string(reaching_->port()) + " now."
+                             : reaching_ ? "Connecting to " + reaching_->place() + "."
+                             : joining ? "Connecting to “" + connection_->partner() + "”."
                                      : "Your friend starts this game " + std::string(near ? "in a second Mophoenix window" : "on the same network") +
                                            ", chooses to join and picks “" + computerName() + "” from the list.";
     const std::vector<std::string> lines = Painter::wrap(text, w - 34);
     const int h = 14 + 12 + std::max(int(lines.size()) * 12, 11);
     const Box b = {(p.s.width - w) / 2, std::max(4, (bottom - h) / 2), w, h};
-    p.popup(b, (joining ? "Connecting" : "Waiting for a player") + std::string(size_t(dots()), '.'));
-    p.icon(b.x + 10, b.y + 21, Icon::Bluetooth, t.ink);
+    p.popup(b, (joining || (reaching_ && !visitors) ? "Connecting" : "Waiting for a player") + std::string(size_t(dots()), '.'));
+    p.icon(b.x + 10, b.y + 21, reaching_ ? Icon::Globe : Icon::Bluetooth, t.ink);
     int y = b.y + 19;
     for (const std::string& line : lines) p.text(b.x + 27, y, line, t.ink, false, w - 32), y += 12;
     hot(b, nullptr);
@@ -752,6 +756,7 @@ void Frontend::mainMenu() {
             v.push_back({Icon::Bluetooth, "Play together", near ? "This computer" : "Same network", true, false, [this, near] {
                              choices("Find players on", {"The same network", "This computer only"}, near, [this](int i) { settings_.set("sameComputer", i); });
                          }});
+            v.push_back({Icon::Globe, "Online", settings_.get("online", 1) ? "Asks first" : "Off", true, false, [this] { onlineMenu(); }});
         }
         v.push_back({Icon::Full, "Full screen", "F11", false, false, [this] { toggleFullscreen(); }});
         if (!session_) v.push_back({Icon::Folder, "Open games folder", "", false, false, [this] { host_.openFolder(library_.gamesDir()); }});
@@ -784,7 +789,9 @@ void Frontend::ask(Dialog d) {
 
 void Frontend::answer(bool yes) {
     if (!dialog_ || (yes && dialog_->yes.empty())) yes = false;
-    const Action0 run = yes ? dialog_->run : nullptr;
+    // Someone in the middle of a game presses keys without having read this.
+    if (dialog_ && dialog_->about && std::chrono::steady_clock::now() - askedAt_ < std::chrono::milliseconds(700)) return;
+    const Action0 run = !dialog_ ? nullptr : yes ? dialog_->run : dialog_->refuse;
     dialog_.reset();
     if (run) run();
     sync();
@@ -898,6 +905,9 @@ void Frontend::play(const std::string& id) {
         o.maxFps = std::max(1, settings_.get("fps." + g.id, 30));
         o.reach = settings_.get("sameComputer", 0) ? Connection::Reach::ThisComputer : Connection::Reach::Network;
         o.playerName = computerName();
+        o.online = settings_.get("online", 1) != 0;
+        o.version = version_;
+        if (Bytes list; readFile(serversFile(), list)) o.servers = ServerList(std::string(list.begin(), list.end()));
         o.changed = [this] { host_.gameChanged(); };
         o.vibrate = [this](int ms) { host_.vibrate(ms); };
         session_ = std::make_unique<Session>(library_, g, o);
@@ -925,6 +935,8 @@ void Frontend::leaveGame() {
     }
     session_.reset();
     connection_.reset();
+    reaching_.reset();
+    online_ = false;
     step_ = Connection::Step::Closed;
     view_ = View::Library;
     down_.clear();
@@ -993,7 +1005,57 @@ void Frontend::choosePlayer() {
     menus_.back().players = true;
 }
 
+// The same for connections over the internet.
+void Frontend::watchOnline() {
+    using Step = Online::Step;
+    if (dialog_ && dialog_->about && dialog_->about->step() != Step::Asking) dialog_.reset(), sync();
+    if (!session_) return;
+    if (view_ == View::Game && !dialog_ && menus_.empty())
+        if (const auto o = session_->onlineIn({Step::Asking})) askOnline(o);
+    // Most connections take no time at all, so only show those that do.
+    const auto now = std::chrono::steady_clock::now();
+    auto slow = session_->onlineIn({Step::Looking, Step::Connecting, Step::Waiting});
+    if (!slow) calmSince_ = now;
+    if (slow && now - calmSince_ < std::chrono::milliseconds(400)) slow = nullptr;
+    const bool online = session_->onlineIn({Step::Open}) != nullptr;
+    if (slow != reaching_ || online != online_) reaching_ = slow, online_ = online, redraw();
+    if (reaching_ && dots() != shownDots_) shownDots_ = dots(), redraw();
+    const std::string problem = session_->onlineProblem();
+    if (!problem.empty()) toast(problem);
+}
+
+void Frontend::askOnline(const std::shared_ptr<Online>& o) {
+    std::string text;
+    if (o->waits()) text = "This game wants to let others on the network connect to this computer, at port " + std::to_string(o->port()) + ".";
+    else if (o->place()[0] == ':') text = "This game wants to exchange messages with other computers, at port " + std::to_string(o->port()) + ".";
+    else text = "This game wants to connect to\n" + o->place() + (o->instead().empty() ? "" : "\n(your list says so instead of " + o->instead() + ")");
+    ask({Icon::Globe, "Go online?", text + "\n\nThe connection is not encrypted. Your answer counts until you leave the game.", "Allow", "No",
+         [this, o] { if (session_) session_->answerOnline(o->place(), true); },
+         [this, o] { if (session_) session_->answerOnline(o->place(), false); }, o});
+    askedAt_ = std::chrono::steady_clock::now();
+}
+
+void Frontend::onlineMenu() {
+    openMenu("Online games", [this] {
+        const bool on = settings_.get("online", 1) != 0;
+        std::vector<Item> v;
+        v.push_back({Icon::Count, "Ask before connecting", "", false, on, [this] { settings_.set("online", 1); }});
+        v.push_back({Icon::Count, "Never connect", "", false, !on, [this] { settings_.set("online", 0); }});
+        v.push_back({Icon::Folder, "Replacement servers", "servers.txt", false, false, [this] {
+                         const std::string example = ServerList::kExample;
+                         if (!fileExists(serversFile())) writeFile(serversFile(), reinterpret_cast<const u8*>(example.data()), example.size());
+                         host_.showFile(serversFile());
+                     }});
+        return v;
+    });
+}
+
 void Frontend::giveUp() {
+    if (reaching_) {
+        reaching_->close();
+        watchOnline();
+        return sync();
+    }
     if (connection_) connection_->close();
     watchConnection();
     sync();
@@ -1155,6 +1217,7 @@ void Frontend::wheel(int steps) {
 
 void Frontend::tick() {
     watchConnection();
+    watchOnline();
     if (toastUntil_ != std::chrono::steady_clock::time_point{} && std::chrono::steady_clock::now() >= toastUntil_) toastUntil_ = {}, redraw();
     if (view_ != View::Game || !host_.fullscreen())
         if (clock_ != format("%H:%M")) redraw();

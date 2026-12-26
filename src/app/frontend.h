@@ -91,6 +91,7 @@ public:
     bool dialogOpen() const { return dialog_ != nullptr; }
     bool listening() const { return listening_; }
     Connection::Step connection() const { return step_; }
+    bool reaching() const { return reaching_ != nullptr; }
     const Bindings& keys() const { return keys_; }
     const Bindings& pads() const { return padKeys_; }
 
@@ -111,7 +112,8 @@ private:
     struct Dialog {
         Icon icon;
         std::string title, text, yes, no;
-        Action0 run;
+        Action0 run, refuse;
+        std::shared_ptr<Online> about; // the connection in question
     };
     struct Hot {
         Box box;
@@ -171,8 +173,12 @@ private:
     void togglePause();
     void watchConnection();
     void choosePlayer();
+    void watchOnline();
+    void askOnline(const std::shared_ptr<Online>& o);
+    void onlineMenu();
+    std::string serversFile() const { return library_.root() + "/servers.txt"; }
     void giveUp();
-    bool waiting() const { return step_ == Connection::Step::Waiting || step_ == Connection::Step::Connecting; }
+    bool waiting() const { return reaching_ || step_ == Connection::Step::Waiting || step_ == Connection::Step::Connecting; }
     bool together() const { return step_ == Connection::Step::Open; }
     int dots() const; // 1 to 3, by the time
     void toggleFullscreen();
@@ -206,6 +212,9 @@ private:
     std::shared_ptr<Connection> connection_; // of the running game
     Connection::Step step_ = Connection::Step::Closed;
     int shownDots_ = 0;
+    std::shared_ptr<Online> reaching_; // takes a while to connect, or waits
+    std::chrono::steady_clock::time_point calmSince_{}, askedAt_{};
+    bool online_ = false;
     std::string toast_, clock_;
     std::chrono::steady_clock::time_point toastUntil_{};
 };

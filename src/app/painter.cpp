@@ -127,7 +127,15 @@ std::vector<std::string> Painter::wrap(const std::string& str, int room, bool bo
         }
         size_t end = str.find_first_of(" \n", i);
         if (end == std::string::npos) end = str.size();
-        const std::string word = str.substr(i, end - i);
+        std::string word = str.substr(i, end - i);
+        while (width(word, bold) > room && word.size() > 1) { // too long for any line
+            size_t n = word.size() - 1;
+            while (n > 1 && (width(word.substr(0, n), bold) > room || (u8(word[n]) & 0xC0) == 0x80)) n--;
+            if (lines.back().empty()) lines.pop_back();
+            lines.push_back(word.substr(0, n));
+            word.erase(0, n);
+            lines.emplace_back();
+        }
         std::string& line = lines.back();
         if (!line.empty() && width(line + " " + word, bold) > room) lines.push_back(word);
         else line += (line.empty() ? "" : " ") + word;
