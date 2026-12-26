@@ -41,3 +41,8 @@ target_include_directories(mophoenix_demo PUBLIC tools)
 target_link_libraries(mophoenix_demo PUBLIC mophoenix_core)
 add_executable(makedemo tools/makedemo.cpp)
 target_link_libraries(makedemo PRIVATE mophoenix_demo)
+
+enable_testing()
+add_executable(core_tests tests/tests.cpp)
+target_link_libraries(core_tests PRIVATE mophoenix_demo)
+add_test(NAME core COMMAND core_tests)

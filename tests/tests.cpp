@@ -1,0 +1,381 @@
+// Self-contained tests of the emulator core. No game files are needed: the
+// programs are assembled here.
+#include <cmath>
+#include <functional>
+#include <iostream>
+
+#include "asm.h"
+#include "compress.h"
+#include "demo.h"
+#include "machine.h"
+#include "png.h"
+
+using namespace mpx;
+using A = Asm;
+
+static int failures = 0;
+#define CHECK(x) ((x) ? void() : (void)(failures++, std::cerr << __FILE__ << ":" << __LINE__ << ": failed: " #x "\n"))
+#define CHECK_EQ(a, b) checkEq((a), (b), #a " == " #b, __LINE__)
+template <class T, class U> void checkEq(const T& a, const U& b, const char* what, int line) {
+    if (a == T(b)) return;
+    failures++;
+    std::cerr << "tests.cpp:" << line << ": failed: " << what << " (got " << a << ")\n";
+}
+template <class F> bool fails(F f) {
+    try {
+        f();
+    } catch (const Error&) {
+        return true;
+    }
+    return false;
+}
+
+static Bytes fromHex(const std::string& s) {
+    Bytes b;
+    for (size_t i = 0; i + 1 < s.size(); i += 2) b.push_back(u8(std::stoi(s.substr(i, 2), nullptr, 16)));
+    return b;
+}
+
+struct Rig {
+    u32 now = 0;
+    std::vector<std::string> log;
+    std::unique_ptr<Machine> m;
+    explicit Rig(const Bytes& game, int device = 2) {
+        MachineConfig c;
+        c.device = device;
+        c.clock = [this] { return now; };
+        c.log = [this](const std::string& s) { log.push_back(s); };
+        m = std::make_unique<Machine>(std::make_shared<Executable>(game), c);
+    }
+    // Runs for a while of emulated time; false when the game ended.
+    bool play(u32 ms) {
+        for (u32 end = now + ms; now < end;) {
+            Machine::Stop s = m->run(20000);
+            if (s == Machine::Stop::Ended) return false;
+            now += s == Machine::Stop::Frame ? 33 : 2;
+        }
+        return true;
+    }
+    u32 reg(int r) { return m->cpu().reg[r]; }
+};
+
+// Runs a program without loops to its end and hands over the machine.
+static std::unique_ptr<Rig> execute(const std::function<void(Asm&)>& body) {
+    Asm a;
+    body(a);
+    a.word(0x46);
+    auto r = std::make_unique<Rig>(a.build());
+    for (int i = 0; i < 100 && r->m->run(100000) != Machine::Stop::Ended; i++) r->now += 10;
+    return r;
+}
+
+static void testArithmetic() {
+    auto r = execute([](Asm& a) {
+        a.set(A::S0, 0x80007FFF); // needs the constant pool
+        a.set(A::S1, u32(-7));
+        a.op(A::Div, A::S2, A::S1, 2);
+        a.op(A::Div, A::S3, A::S1, A::ZERO); // must not trap
+        a.op(A::Sar, A::S4, A::S1, 1);
+        a.op(A::Shr, A::S5, A::S1, 28);
+        a.op(A::Mul, A::S6, A::S1, A::S1);
+        a.set(A::S7, 0x80000000);
+        a.set(A::G0, u32(-1));
+        a.op(A::Div, A::S7, A::S7, A::G0); // overflows on x86
+        a.set(A::ZERO, 5);
+        a.mov(A::G1, A::ZERO);
+        a.set(A::G2, 0x11223344);
+        a.word(0x16, A::G2 * 4 + 1, A::G2 * 4 + 3); // byte move inside a register
+    });
+    CHECK_EQ(r->reg(A::S0), 0x80007FFFu);
+    CHECK_EQ(s32(r->reg(A::S2)), -3);
+    CHECK_EQ(r->reg(A::S3), 0u);
+    CHECK_EQ(s32(r->reg(A::S4)), -4);
+    CHECK_EQ(r->reg(A::S5), 15u);
+    CHECK_EQ(r->reg(A::S6), 49u);
+    CHECK_EQ(r->reg(A::S7), 0x80000000u);
+    CHECK_EQ(r->reg(A::G1), 0u);
+    CHECK_EQ(r->reg(A::G2), 0x11221144u);
+}
+
+static void testControlFlow() {
+    auto r = execute([](Asm& a) {
+        a.set(A::S0, 10);
+        a.set(A::S1, 0);
+        a.label("loop");
+        a.op(A::Add, A::S1, A::S1, A::S0);
+        a.op(A::Sub, A::S0, A::S0, 1);
+        a.jumpIf(A::Gt, A::S0, A::ZERO, "loop");
+        a.set(A::S2, 77);
+        a.callLabel("sub");
+        a.jump("end");
+        a.label("sub");
+        a.enter(3);
+        a.set(A::S2, 1);
+        a.set(A::G5, 123);
+        a.leave(3);
+        a.label("end");
+    });
+    CHECK_EQ(r->reg(A::S1), 55u);
+    CHECK_EQ(r->reg(A::S2), 77u); // restored from the stack
+    CHECK_EQ(r->reg(A::G5), 123u);
+    CHECK_EQ(r->reg(A::SP), r->reg(A::FP));
+}
+
+static void testMemoryAndHeap() {
+    auto r = execute([](Asm& a) {
+        a.call("vNewPtr", 100u);
+        a.mov(A::S0, A::R0);
+        a.call("vNewPtr", 100u);
+        a.mov(A::S1, A::R0);
+        a.call("vDisposePtr", A::S0);
+        a.call("vNewPtr", 50u);
+        a.mov(A::S2, A::R0);
+        a.set(A::G0, 0x12345678);
+        a.store(A::G0, A::S1, 96);
+        a.loadHalf(A::S3, A::S1, 98);
+        a.call("vNewPtr", 0x70000000u >> 1);
+        a.mov(A::S4, A::R0);
+        a.store(A::G0, A::ZERO, 16); // null pointer writes are ignored
+        a.load(A::S5, A::ZERO, 16);
+    });
+    CHECK(r->reg(A::S0) != 0);
+    CHECK_EQ(r->reg(A::S2), r->reg(A::S0)); // freed memory is used again
+    CHECK_EQ(r->reg(A::S3), 0x1234u);
+    CHECK_EQ(r->reg(A::S4), 0u);
+    CHECK_EQ(r->reg(A::S5), 0u);
+}
+
+static void testStrings() {
+    u32 out = 0;
+    auto r = execute([&](Asm& a) {
+        out = a.space(64);
+        u32 fmt = a.string("%05d|%s|%x|%c%%"), word = a.string("abc");
+        a.op(A::Sub, A::SP, A::SP, 16);
+        a.set(A::G0, u32(-42));
+        a.store(A::G0, A::SP, 0);
+        a.address(A::G0, word);
+        a.store(A::G0, A::SP, 4);
+        a.set(A::G0, 0xBEEF);
+        a.store(A::G0, A::SP, 8);
+        a.set(A::G0, '!');
+        a.store(A::G0, A::SP, 12);
+        a.address(A::P0, out);
+        a.address(A::P1, fmt);
+        a.call("vSprintf");
+        a.op(A::Add, A::SP, A::SP, 16);
+        a.address(A::S0, out);
+        a.call("vStrLen", A::S0);
+        a.mov(A::S1, A::R0);
+    });
+    std::string s;
+    for (u32 p = r->reg(A::S0); r->m->memory().r8(p); p++) s += char(r->m->memory().r8(p));
+    CHECK_EQ(s, "-0042|abc|beef|!%");
+    CHECK_EQ(r->reg(A::S1), u32(s.size()));
+}
+
+static void testTasksEndProgram() {
+    Asm a;
+    a.word(0x45); // return from main
+    CHECK(Rig(a.build()).m->run(100) == Machine::Stop::Ended);
+}
+
+static void testMissingFunction() {
+    auto r = execute([](Asm& a) { a.call("vNoSuchThing", 1u); });
+    CHECK_EQ(r->m->missingFunctions().count("vNoSuchThing"), 1u);
+    CHECK_EQ(r->log.size(), 1u);
+}
+
+static void testLoader() {
+    CHECK(fails([] { Executable e(Bytes{}); }));
+    CHECK(fails([] { Executable e(Bytes(100, 'x')); }));
+    Bytes demo = buildDemo();
+    Executable e(demo);
+    CHECK_EQ(e.info.title, "Star Catcher");
+    CHECK_EQ(e.info.vendor, "Mophoenix");
+    CHECK_EQ(e.info.version, "1.0");
+    CHECK(!e.info.encrypted && !e.info.uses3D);
+    Bytes cut(demo.begin(), demo.end() - 200);
+    CHECK(fails([&] { Executable x(cut); }));
+    Bytes packed = demo;
+    packed[28] = 1;
+    CHECK(fails([&] { Executable x(packed); }));
+    CHECK_EQ(guessDevice("Game_[T300].mpn", e.info), 0);
+    CHECK_EQ(guessDevice("Game.mpn", e.info), 2);
+}
+
+static void testCipher() {
+    const u32 key[4] = {0x01234567, 0x89ABCDEF, 0xDEADBEEF, 0x0BADF00D};
+    auto encrypt = [&](u32 w) {
+        u16 lo = u16(w), hi = u16(w >> 16), sum = 0;
+        auto mix = [](u16 v) { return u16((u16(v << 4) ^ (v >> 5)) + v); };
+        for (int i = 0; i < 7; i++) {
+            lo = u16(lo + (mix(hi) ^ u16(sum + key[sum & 3])));
+            sum = u16(sum + 0x79B9);
+            hi = u16(hi + (mix(lo) ^ u16(sum + key[(sum >> 11) & 3])));
+        }
+        return lo | (u32(hi) << 16);
+    };
+    for (u32 w : {0u, 1u, 0x0000045Cu, 0xFFFFFFFFu, 0x12345678u}) CHECK_EQ(decryptWord(encrypt(w), key), w);
+}
+
+static void testZip() {
+    // Python's zipfile: "Dir/Game.mpn" deflated, "a.txt" stored.
+    Bytes zip = fromHex("504b03041400000008000000210084ed3f590e000000180100000c0000004469722f47616d652e6d706ecbcd2fc828cd"
+                        "53c81da572512800504b030414000000000000002100cf622019050000000500000005000000612e747874706c61696e"
+                        "504b010214001400000008000000210084ed3f590e000000180100000c00000000000000000000008001000000004469"
+                        "722f47616d652e6d706e504b0102140014000000000000002100cf622019050000000500000005000000000000000000"
+                        "0000800138000000612e747874504b050600000000020002006d000000600000000000");
+    auto list = zipList(zip);
+    CHECK_EQ(list.size(), 2u);
+    if (list.size() != 2) return;
+    std::string expected;
+    for (int i = 0; i < 40; i++) expected += "mophun ";
+    Bytes game = zipExtract(zip, list[0]), text = zipExtract(zip, list[1]);
+    CHECK_EQ(list[0].name, "Dir/Game.mpn");
+    CHECK_EQ(std::string(game.begin(), game.end()), expected);
+    CHECK_EQ(std::string(text.begin(), text.end()), "plain");
+    for (size_t i = 0; i < zip.size(); i++) { // damage must never crash
+        Bytes bad = zip;
+        bad[i] ^= 0xFF;
+        try {
+            for (auto& e : zipList(bad)) zipExtract(bad, e);
+        } catch (const Error&) {
+        }
+    }
+}
+
+static void testPng() {
+    std::vector<Color> px(4, 0xFFFF0000);
+    Bytes png = encodePng(px.data(), 2, 2, 3);
+    CHECK(png.size() > 50 && png[1] == 'P' && rd32(&png[16]) == 0x06000000);
+}
+
+static double loudness(Audio& a, int frames) {
+    std::vector<s16> b(size_t(frames) * 2);
+    a.render(b.data(), frames);
+    double sum = 0;
+    for (s16 v : b) sum += double(v) * v;
+    return std::sqrt(sum / double(b.size()));
+}
+
+static void testAudio() {
+    Audio a;
+    CHECK(loudness(a, 1000) == 0);
+    a.beep(440, 100);
+    CHECK(loudness(a, 2205) > 500);
+    loudness(a, 8820);
+    CHECK(loudness(a, 1000) < 1);
+    int h = a.load(std::vector<s16>(800, 12000), 1, 8000, 0, 0);
+    CHECK(h > 0);
+    CHECK(!a.playMidi(Bytes(40, 1), false));
+}
+
+static void testDemoGame() {
+    Rig r(buildDemo());
+    CHECK(r.play(500));
+    CHECK(r.m->frameCount() > 8);
+    std::vector<Color> title = r.m->frame();
+    CHECK(loudness(r.m->audio(), 22050) > 50); // music
+    Input fire;
+    fire.buttons = BtnFire;
+    r.m->setInput(fire);
+    CHECK(r.play(100));
+    r.m->setInput({});
+    CHECK(r.play(1000));
+    CHECK(r.m->frame() != title);
+    CHECK(r.m->missingFunctions().empty());
+
+    // From a save state the game continues exactly the same way.
+    Bytes state = r.m->saveState();
+    const u32 then = r.now;
+    CHECK(r.play(2000));
+    std::vector<Color> later = r.m->frame();
+    r.m->loadState(state);
+    r.now = then + 5000; // the clock moved on; the game must not notice
+    r.m->loadState(state);
+    CHECK(r.play(2000));
+    CHECK(r.m->frame() == later);
+    Bytes half(state.begin(), state.begin() + ptrdiff_t(state.size() / 2));
+    CHECK(fails([&] { r.m->loadState(half); }));
+    CHECK(r.m->frame() == later); // a damaged state changes nothing
+
+    // Every screen size works.
+    for (size_t d = 0; d < kDevices.size(); d++) {
+        Rig other(buildDemo(), int(d));
+        CHECK(other.play(300));
+        CHECK_EQ(other.m->screen().width, kDevices[d].width);
+    }
+}
+
+static void testSaveFiles() {
+    const std::string dir = "test-saves";
+    auto play = [&](u32 mode, bool write) {
+        Asm a;
+        u32 name = a.string("../score"), value = a.space(8);
+        a.set(A::G0, 4711);
+        a.address(A::S0, value);
+        if (write) a.store(A::G0, A::S0);
+        a.address(A::P0, name);
+        a.set(A::P1, mode);
+        a.call("vStreamOpen");
+        a.mov(A::S1, A::R0);
+        a.call(write ? "vStreamWrite" : "vStreamRead", A::S1, A::S0, 4);
+        a.load(A::S2, A::S0);
+        a.word(0x46);
+        MachineConfig c;
+        c.saveDir = dir;
+        Machine m(std::make_shared<Executable>(a.build()), c);
+        m.run(1000);
+        return m.cpu().reg[A::S2];
+    };
+    std::remove((dir + "/" + safeFileName("../score") + ".sav").c_str());
+    makeDirs(dir);
+    CHECK_EQ(play(0x100, false), 0u);
+    play(0xA00, true); // never closed, still written at exit
+    CHECK_EQ(play(0x100, false), 4711u);
+    CHECK(!fileExists("score.sav")); // stays inside the save folder
+}
+
+// Broken games may fail, but only with an Error.
+static void testDamagedGames() {
+    const Bytes demo = buildDemo();
+    u32 seed = 12345;
+    auto random = [&] { return seed = seed * 1664525 + 1013904223, seed >> 8; };
+    int ran = 0;
+    for (int round = 0; round < 600; round++) {
+        Bytes bad = demo;
+        for (u32 n = 1 + random() % 6; n; n--) bad[random() % bad.size()] = u8(random());
+        try {
+            Rig r(bad);
+            for (int i = 0; i < 12; i++) {
+                if (r.m->run(20000) == Machine::Stop::Ended) break;
+                r.now += 33;
+                loudness(r.m->audio(), 64);
+            }
+            ran++;
+        } catch (const Error&) {
+        } catch (const std::bad_alloc&) {
+        }
+    }
+    CHECK(ran > 100);
+}
+
+int main() {
+    const std::pair<const char*, void (*)()> tests[] = {
+        {"arithmetic", testArithmetic}, {"control flow", testControlFlow}, {"memory and heap", testMemoryAndHeap},
+        {"strings", testStrings}, {"end of program", testTasksEndProgram}, {"missing function", testMissingFunction},
+        {"loader", testLoader}, {"cipher", testCipher}, {"zip", testZip}, {"png", testPng}, {"audio", testAudio},
+        {"demo game", testDemoGame}, {"save files", testSaveFiles}, {"damaged games", testDamagedGames},
+    };
+    for (auto& t : tests) {
+        int before = failures;
+        try {
+            t.second();
+        } catch (const std::exception& e) {
+            failures++;
+            std::cerr << "unexpected error: " << e.what() << "\n";
+        }
+        std::cout << (failures == before ? "ok      " : "FAILED  ") << t.first << std::endl;
+    }
+    return failures != 0;
+}
