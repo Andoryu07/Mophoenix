@@ -50,6 +50,22 @@ std::string utf8(const std::wstring& w) {
     return s;
 }
 
+// Dark popup menus, to match the window. Windows has no documented call for
+// this; the functions below exist by number since version 1903.
+void darkMenus() {
+    using GetVersionFn = LONG(WINAPI*)(OSVERSIONINFOW*);
+    OSVERSIONINFOW v = {sizeof v};
+    const HMODULE nt = GetModuleHandleW(L"ntdll.dll");
+    const auto getVersion = nt ? reinterpret_cast<GetVersionFn>(reinterpret_cast<void*>(GetProcAddress(nt, "RtlGetVersion"))) : nullptr;
+    if (!getVersion || getVersion(&v) != 0 || v.dwMajorVersion < 10 || v.dwBuildNumber < 18362) return;
+    const HMODULE theme = LoadLibraryExW(L"uxtheme.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (!theme) return;
+    const auto setMode = reinterpret_cast<int(WINAPI*)(int)>(reinterpret_cast<void*>(GetProcAddress(theme, MAKEINTRESOURCEA(135))));
+    const auto flush = reinterpret_cast<void(WINAPI*)()>(reinterpret_cast<void*>(GetProcAddress(theme, MAKEINTRESOURCEA(136))));
+    if (setMode) setMode(2 /* always dark */);
+    if (flush) flush();
+}
+
 std::string environment(const wchar_t* name) {
     wchar_t b[MAX_PATH] = {};
     DWORD n = GetEnvironmentVariableW(name, b, MAX_PATH);
@@ -919,6 +935,7 @@ int App::run(HINSTANCE instance, int show, const std::wstring& file) {
         t->SetTrimming(&trim, dots.Get());
     }
 
+    darkMenus();
     WNDCLASSEXW c = {sizeof c};
     c.style = CS_DBLCLKS;
     c.lpfnWndProc = proc;
