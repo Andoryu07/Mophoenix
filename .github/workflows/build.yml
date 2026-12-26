@@ -61,7 +61,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install SDL2
-        run: sudo apt-get update -q && sudo apt-get install -qy libsdl2-dev
+        run: sudo apt-get update -q && sudo apt-get install -qy libsdl2-dev xvfb xdotool imagemagick
       - name: Build
         run: |
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr
@@ -83,6 +83,12 @@ jobs:
           mophoenix /tmp/demo.mpn --quit-after 3000
           ls -l /tmp/mophoenix/screenshots
           mkdir shot && cp /tmp/mophoenix/screenshots/*.png shot/demo.png
+          build/bin/makedemo --3d /tmp/scene3d.mpn
+          mophoenix /tmp/scene3d.mpn --quit-after 3000
+          cp "$(ls -t /tmp/mophoenix/screenshots/*.png | head -n 1)" shot/scene3d.png
+      - name: Change a key with the mouse
+        timeout-minutes: 3
+        run: xvfb-run -a -s "-screen 0 1024x768x24" sh tests/linux_controls.sh mophoenix /tmp/demo.mpn shot
       - name: Memory checks
         run: |
           cmake -S . -B checked -DCMAKE_BUILD_TYPE=RelWithDebInfo -DMOPHOENIX_SDL=OFF -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-sanitize-recover=all"
@@ -94,6 +100,7 @@ jobs:
           path: dist/*
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: linux-screenshot
           path: shot/*
