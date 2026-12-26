@@ -1,0 +1,31 @@
+#include <windows.h>
+#include "version.h"
+
+1 ICON "mophoenix.ico"
+CREATEPROCESS_MANIFEST_RESOURCE_ID RT_MANIFEST "app.manifest"
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION MPX_VERSION_NUMBERS
+PRODUCTVERSION MPX_VERSION_NUMBERS
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904b0"
+        BEGIN
+            VALUE "CompanyName", "Mophoenix contributors"
+            VALUE "FileDescription", "Mophoenix"
+            VALUE "FileVersion", MPX_VERSION
+            VALUE "InternalName", "Mophoenix"
+            VALUE "LegalCopyright", "GPL-3.0-or-later"
+            VALUE "OriginalFilename", "Mophoenix.exe"
+            VALUE "ProductName", "Mophoenix"
+            VALUE "ProductVersion", MPX_VERSION
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END

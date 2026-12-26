@@ -48,6 +48,16 @@ add_library(mophoenix_app STATIC src/app/library.cpp src/app/session.cpp src/app
 target_include_directories(mophoenix_app PUBLIC src/app)
 target_link_libraries(mophoenix_app PUBLIC mophoenix_demo Threads::Threads)
 
+configure_file(src/version.h.in ${CMAKE_BINARY_DIR}/generated/version.h)
+
+if(WIN32)
+    add_executable(Mophoenix WIN32 src/win/main.cpp src/win/audio_out.cpp src/win/controls.cpp src/win/app.rc)
+    # The .rc file embeds the manifest.
+    set_target_properties(Mophoenix PROPERTIES LINK_FLAGS "/MANIFEST:NO")
+    target_include_directories(Mophoenix PRIVATE ${CMAKE_BINARY_DIR}/generated installer src/win)
+    target_link_libraries(Mophoenix PRIVATE mophoenix_app comctl32 comdlg32 d2d1 dwmapi dwrite ole32 shell32 uuid winmm)
+endif()
+
 enable_testing()
 add_executable(core_tests tests/tests.cpp)
 target_link_libraries(core_tests PRIVATE mophoenix_demo)
