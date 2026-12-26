@@ -58,7 +58,7 @@ The bar at the bottom always shows which keys do something. In menus, use the ar
 | Sound effects, tones, MIDI and tracker music | Yes |
 | Saves and save states | Yes |
 | 3D games | New in 0.2.0. Tried only with a test scene so far, not with real games |
-| Packed Symbian and Pocket PC versions | Not yet |
+| Packed Symbian and Pocket PC versions (`.mpn`) | New. Tried only with games packed for testing so far. Some may be encrypted with a key that is not known |
 | Bluetooth, online features | No |
 
 This is a young project that has been tried with few commercial games so far. Reports are welcome.
