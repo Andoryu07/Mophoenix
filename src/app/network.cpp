@@ -113,7 +113,8 @@ public:
         startNetwork();
         adopt(::socket(AF_INET, type, 0));
     }
-    explicit Socket(Handle h) : tcp_(true) { adopt(h); }
+    struct Caller { Handle handle; }; // on some systems a handle is an int, too
+    explicit Socket(Caller c) : tcp_(true) { adopt(c.handle); }
     ~Socket() {
         if (ok()) closeHandle(h_);
     }
@@ -137,7 +138,7 @@ public:
     bool listen() { return ::listen(h_, 4) == 0; }
     std::unique_ptr<Socket> accept() {
         const Handle h = ::accept(h_, nullptr, nullptr);
-        return h == kNone ? nullptr : std::make_unique<Socket>(h);
+        return h == kNone ? nullptr : std::make_unique<Socket>(Caller{h});
     }
     bool connect(u32 ip, u16 port) {
         const sockaddr_in a = address(ip, port);
