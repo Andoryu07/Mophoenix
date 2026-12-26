@@ -1,0 +1,121 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: |
+          cmake -S . -B build -A x64
+          cmake --build build --config Release --parallel
+      - name: Test
+        run: ctest --test-dir build -C Release --output-on-failure
+      - name: Make the setup program
+        shell: pwsh
+        run: |
+          $version = (Select-String -Path CMakeLists.txt -Pattern 'project\(Mophoenix VERSION ([\d.]+)').Matches[0].Groups[1].Value
+          $tag = $env:GITHUB_REF -replace '^refs/tags/v', ''
+          if ($env:GITHUB_REF -like 'refs/tags/*' -and $tag -ne $version) { throw "Tag $tag does not match version $version" }
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup --no-progress -y; if ($LASTEXITCODE) { exit 1 } }
+          & $iscc /Qp "/DVersion=$version" "/DExe=$PWD\build\bin\Release\Mophoenix.exe" installer\windows.iss
+          if ($LASTEXITCODE) { exit 1 }
+          New-Item -ItemType Directory portable | Out-Null
+          Copy-Item build\bin\Release\Mophoenix.exe, LICENSE, README.md portable
+          Set-Content portable\portable.txt "While this file is here, games and saves are kept in the data folder next to the program."
+          Compress-Archive portable\* "dist\Mophoenix-$version-windows-portable.zip"
+      - name: Install it and start it
+        shell: pwsh
+        timeout-minutes: 3
+        run: |
+          $setup = (Get-Item dist\Mophoenix-Setup-*.exe).FullName
+          Start-Process $setup '/VERYSILENT /SUPPRESSMSGBOXES /CURRENTUSER' -Wait
+          $exe = "$env:LOCALAPPDATA\Programs\Mophoenix\Mophoenix.exe"
+          $p = Start-Process $exe -PassThru
+          Start-Sleep 4
+          if ($p.HasExited) { throw "The program closed with code $($p.ExitCode)" }
+          if (-not (Test-Path "$env:APPDATA\Mophoenix\games\Star Catcher.mpn")) { throw 'The demo game is missing' }
+          if ((Get-ItemProperty 'HKCU:\Software\Classes\.mpn').'(default)' -ne 'Mophoenix.Game') { throw 'No file association' }
+          Stop-Process -Id $p.Id
+          Start-Process "$env:LOCALAPPDATA\Programs\Mophoenix\unins000.exe" '/VERYSILENT' -Wait
+          Start-Sleep 2
+          if (Test-Path $exe) { throw 'Uninstalling left the program behind' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: dist/*
+          if-no-files-found: error
+
+  linux:
+    runs-on: ubuntu-22.04 # old enough for the result to run on most systems
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install SDL2
+        run: sudo apt-get update -q && sudo apt-get install -qy libsdl2-dev
+      - name: Build
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr
+          cmake --build build --parallel
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+      - name: Package
+        run: |
+          (cd build && cpack)
+          mkdir dist && mv build/Mophoenix-*.deb build/Mophoenix-*.tar.gz dist/
+      - name: Install it and play the demo
+        env:
+          SDL_VIDEODRIVER: dummy
+          SDL_AUDIODRIVER: dummy
+          MOPHOENIX_HOME: /tmp/mophoenix
+        run: |
+          sudo apt-get install -qy ./dist/*.deb
+          build/bin/makedemo /tmp/demo.mpn
+          mophoenix /tmp/demo.mpn --quit-after 3000
+          ls -l /tmp/mophoenix/screenshots
+          mkdir shot && cp /tmp/mophoenix/screenshots/*.png shot/demo.png
+      - name: Memory checks
+        run: |
+          cmake -S . -B checked -DCMAKE_BUILD_TYPE=RelWithDebInfo -DMOPHOENIX_SDL=OFF -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-sanitize-recover=all"
+          cmake --build checked --parallel
+          ctest --test-dir checked --output-on-failure
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: dist/*
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-screenshot
+          path: shot/*
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [windows, linux]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: "{windows,linux}"
+          path: dist
+          merge-multiple: true
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd dist
+          sha256sum * > SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" * --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "Mophoenix ${GITHUB_REF_NAME#v}" --notes-file "../docs/releases/$GITHUB_REF_NAME.md"
