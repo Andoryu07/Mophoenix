@@ -40,6 +40,18 @@ std::string safeFileName(const std::string& name);
 void appendUtf8(std::string& s, u32 cp);
 std::vector<u32> decodeUtf8(const std::string& s);
 
+// Makes real flags of bytes that came from a file. A bool that holds anything
+// but 0 or 1 must not even be looked at.
+template <class... Flags> void checkFlags(Flags&... flags) {
+    static_assert((std::is_same<Flags, bool>::value && ...), "for flags only");
+    auto check = [](bool& flag) {
+        u8 b;
+        std::memcpy(&b, &flag, 1);
+        flag = b != 0;
+    };
+    (check(flags), ...);
+}
+
 // A symmetric archive: the same io() calls both save and restore state.
 class Archive {
 public:
@@ -60,6 +72,7 @@ public:
     template <class T> void io(T& v) {
         static_assert(std::is_trivially_copyable<T>::value, "plain data only");
         raw(&v, sizeof v);
+        if constexpr (std::is_same<T, bool>::value) checkFlags(v);
     }
     template <class T> void vec(std::vector<T>& v) {
         static_assert(std::is_trivially_copyable<T>::value, "plain data only");

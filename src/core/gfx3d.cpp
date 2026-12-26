@@ -528,6 +528,7 @@ void Renderer3D::fill(const Vertex3D* v[3]) {
 
 void Renderer3D::state(Archive& ar) {
     ar.io(s);
+    checkFlags(s.rowMajorMemory, s.zEnable, s.fog, s.textured, s.alpha, s.keyed, s.specular, s.lighting, s.material.ambientFollowsDiffuse, s.cameraSet);
     ar.vec(depth_);
     if (!depth_.empty() && depth_.size() != screen_.pixels.size()) throw Error("Save state is damaged");
     ar.io(nextTexture_);

@@ -369,9 +369,11 @@ void Machine::state(Archive& ar) {
     ar.io(transfer_);
     ar.io(printFont_);
     ar.io(font_);
+    checkFlags(font_.bold, font_.italic, font_.underline, font_.mono);
     font_.pixels = clampv(font_.pixels, 6, 48);
     ar.vec(sprites_);
     ar.io(map_);
+    checkFlags(map_.valid);
     ar.io(dialog_.active);
     ar.io(dialog_.question);
     ar.io(dialog_.armed);
