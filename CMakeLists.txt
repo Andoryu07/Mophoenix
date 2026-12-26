@@ -42,7 +42,7 @@ add_executable(mpnrun tools/mpnrun.cpp)
 target_link_libraries(mpnrun PRIVATE mophoenix_core)
 
 # The demo game is assembled at build time.
-add_library(mophoenix_demo STATIC tools/demo.cpp tools/scene3d.cpp)
+add_library(mophoenix_demo STATIC tools/demo.cpp tools/paddles.cpp tools/scene3d.cpp)
 target_include_directories(mophoenix_demo PUBLIC tools)
 target_link_libraries(mophoenix_demo PUBLIC mophoenix_core)
 add_executable(makedemo tools/makedemo.cpp)
