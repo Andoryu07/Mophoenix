@@ -55,11 +55,11 @@ The bar at the bottom always shows which keys do something. In menus, use the ar
 | --- | --- |
 | 2D games | Yes |
 | Encrypted games for Sony Ericsson phones | Yes |
-| Sound effects, tones, MIDI music | Yes |
+| Sound effects, tones, MIDI and tracker music | Yes |
 | Saves and save states | Yes |
 | 3D games | New in 0.2.0. Tried only with a test scene so far, not with real games |
 | Packed Symbian and Pocket PC versions | Not yet |
-| Tracker music (used by some 3D games), Bluetooth, online features | No |
+| Bluetooth, online features | No |
 
 This is a young project that has been tried with few commercial games so far. Reports are welcome.
 
