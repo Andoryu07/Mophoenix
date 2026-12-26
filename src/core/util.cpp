@@ -69,9 +69,7 @@ bool makeDirs(const std::string& path) {
 std::string safeFileName(const std::string& name) {
     std::string out;
     for (char c : name) {
-        u8 b = u8(c);
-        bool ok = b >= 0x80 || (b >= '0' && b <= '9') || (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z') ||
-                  c == '-' || c == '_' || c == '.' || c == ' ';
+        bool ok = u8(c) >= 32 && u8(c) != 127 && !std::strchr("<>:\"/\\|?*", c);
         out += ok ? c : '_';
     }
     while (!out.empty() && (out.back() == ' ' || out.back() == '.')) out.pop_back();
