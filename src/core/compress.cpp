@@ -39,18 +39,12 @@ private:
 
 enum class LzEnd { Complete, OutOfData, Corrupt };
 
-LzEnd lzRun(const LzHeader& h, MsbBits& in, Bytes& out, bool& overrun, int& oddities) {
-    const u32 longest = (1u << h.maxLengthBits) + 1;
-    size_t ended = 0; // where the last repeat stopped, if it could have gone on
-    u8 next = 0;
-    auto check = [&](size_t at) { oddities += ended && at == ended && out[at] == next; };
+LzEnd lzRun(const LzHeader& h, MsbBits& in, Bytes& out, bool& overrun) {
     overrun = false;
-    oddities = 0;
     while (out.size() < h.unpackedSize) {
         if (!in.more()) return LzEnd::OutOfData;
         if (!in.get(1)) {
             out.push_back(u8(in.get(8)));
-            check(out.size() - 1);
             continue;
         }
         // Length: a unary bit count, then that many bits below an implied 1.
@@ -63,12 +57,7 @@ LzEnd lzRun(const LzHeader& h, MsbBits& in, Bytes& out, bool& overrun, int& oddi
             length = u32(h.unpackedSize - out.size());
             overrun = true;
         }
-        const size_t start = out.size();
         for (u32 i = 0; i < length; i++) out.push_back(out[out.size() - distance]);
-        check(start);
-        ended = length < longest && length < distance ? out.size() : 0;
-        next = out[out.size() - distance];
-        oddities += length > distance;
     }
     return LzEnd::Complete;
 }
@@ -80,25 +69,18 @@ Bytes lzDecompress(const LzHeader& h, const u8* body, size_t size) {
     out.reserve(h.unpackedSize);
     MsbBits in(body, size);
     bool overrun;
-    int oddities;
-    if (lzRun(h, in, out, overrun, oddities) == LzEnd::Corrupt) throw Error("LZ data is corrupt");
+    if (lzRun(h, in, out, overrun) == LzEnd::Corrupt) throw Error("LZ data is corrupt");
     return out;
 }
 
-bool lzDecode(const LzHeader& h, const u8* body, size_t size, Bytes& out, size_t& used, int* oddities) {
+bool lzDecode(const LzHeader& h, const u8* body, size_t size, Bytes& out, size_t& used) {
     out.clear();
     if (h.unpackedSize > 64u << 20) return false;
     MsbBits in(body, size);
     bool overrun;
-    int odd;
-    if (lzRun(h, in, out, overrun, odd) != LzEnd::Complete || overrun) return false;
+    if (lzRun(h, in, out, overrun) != LzEnd::Complete || overrun) return false;
     used = size_t((in.position() + 7) / 8);
-    if (used > size) return false;
-    if (oddities) {
-        if (int rest = int(in.position() & 7)) odd += in.get(8 - rest) != 0;
-        *oddities = odd;
-    }
-    return true;
+    return used <= size;
 }
 
 u16 lzChecksum(const Bytes& data) {

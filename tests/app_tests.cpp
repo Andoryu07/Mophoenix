@@ -64,12 +64,7 @@ static void testLibrary() {
     for (auto& game : lib.games()) CHECK(game.path.compare(0, lib.gamesDir().size(), lib.gamesDir()) == 0);
 
     // A packed game is added like any other.
-    Bytes packed(demo.begin(), demo.begin() + 40);
-    const size_t dataAt = 40 + rd32(&demo[12]), restAt = dataAt + rd32(&demo[16]);
-    append(packed, withSize(withLzHeader(pack(Bytes(demo.begin() + 40, demo.begin() + dataAt), 6, 11))));
-    append(packed, withSize(withLzHeader(pack(Bytes(demo.begin() + dataAt, demo.begin() + restAt), 5, 10))));
-    wr32(&packed[28], u32(packed.size()));
-    append(packed, Bytes(demo.begin() + restAt, demo.end()));
+    const Bytes packed = packGame(demo);
     const std::string packedFile = std::string(kHome) + "/Packed.mpn";
     writeFile(packedFile, packed.data(), packed.size());
     const std::string packedId = lib.add(packedFile);

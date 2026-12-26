@@ -1,6 +1,7 @@
 // A small compressor for making packed games in the tests.
 #pragma once
 #include <algorithm>
+#include <functional>
 
 #include "compress.h"
 
@@ -58,11 +59,37 @@ inline Bytes withLzHeader(const Packed& p) {
     append(b, p.bits);
     return b;
 }
-inline Bytes withSize(const Bytes& body) {
-    Bytes b;
-    push32(b, u32(body.size()));
-    append(b, body);
-    return b;
+// What to leave unpacked.
+enum Keep { KeepCode = 1, KeepData = 2, KeepPool = 4, KeepNames = 8 };
+
+// Turns a plain game into a packed one. `cipher` may change the packed code.
+inline Bytes packGame(const Bytes& plain, int keep = 0, const std::function<Bytes(Bytes)>& cipher = nullptr) {
+    Bytes out(plain.begin(), plain.begin() + 40);
+    size_t at = 40;
+    auto take = [&](size_t size) {
+        Bytes b(plain.begin() + at, plain.begin() + at + size);
+        at += size;
+        return b;
+    };
+    auto part = [&](Bytes b, bool kept, int lengthBits, int offsetBits) {
+        Bytes p;
+        if (b.empty()) return p;
+        const Bytes body = kept ? b : withLzHeader(pack(b, lengthBits, offsetBits));
+        push32(p, kept ? 0 : u32(body.size()));
+        append(p, body);
+        return p;
+    };
+    Bytes code = part(take(rd32(&plain[12])), keep & KeepCode, 6, 11);
+    append(out, cipher ? cipher(code) : code);
+    append(out, part(take(rd32(&plain[16])), keep & KeepData, 5, 10));
+    out[11] |= 0x80;
+    wr32(&out[28], u32(out.size()));
+    append(out, take(rd32(&plain[24])));
+    append(out, part(take(rd32(&plain[32]) * 8), keep & KeepPool, 4, 9));
+    Bytes names = take(rd32(&plain[36]));
+    while (names.size() % 4) names.push_back(0);
+    append(out, part(names, keep & KeepNames, 3, 8));
+    return out;
 }
 
 } // namespace mpx

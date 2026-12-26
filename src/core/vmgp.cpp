@@ -24,41 +24,41 @@ Executable::Executable(Bytes file) {
     const u8* f = file.data();
     heapSize = rd32(f + 4);
     heapSize = heapSize > 0x3FFFFFF ? 0x10000000 : heapSize * 4;
-    stackSize = u32(rd16(f + 10)) * 4;
+    stackSize = u32(rd16(f + 8)) * 4;
     u64 codeSize = rd32(f + 12), dataSize = rd32(f + 16), resSize = rd32(f + 24);
     bssSize = rd32(f + 20);
-    u32 packedEnd = rd32(f + 28);
-    u64 poolCount = rd32(f + 32), stringSize = rd32(f + 36);
+    u64 poolSize = u64(rd32(f + 32)) * 8, stringSize = rd32(f + 36);
+    if (bssSize > 64u << 20) throw Error("The game file is damaged (impossible memory size).");
 
     u64 resOff = kHeaderSize + codeSize + dataSize;
-    if (bssSize > 64u << 20) throw Error("The game file is damaged (impossible memory size).");
-    const bool plain = plausibleTail(file, resOff);
-    const bool packedFlag = ((rd16(f + 8) | rd16(f + 10)) & 0x8000) != 0;
-    UnpackedGame unpacked;
-    if ((packedEnd != 0 || (packedFlag && !plain)) && unpackGame(file, unpacked)) {
-        code = std::move(unpacked.code);
-        data = std::move(unpacked.data);
-        resOff = unpacked.resources;
-        info.encrypted = unpacked.decrypted;
-    } else {
-        if (packedEnd != 0 && !plain)
+    Bytes poolBytes;
+    if (isPacked(file)) {
+        UnpackedGame g;
+        if (!unpackGame(file, g))
             throw Error("This packed game could not be unpacked. It may be damaged, or encrypted with a key that is not known.");
-        if (resOff + resSize + poolCount * 8 + stringSize > file.size()) throw Error("The game file is damaged or incomplete.");
+        code = std::move(g.code);
+        data = std::move(g.data);
+        poolBytes = std::move(g.pool);
+        strings_ = std::move(g.names);
+        resOff = g.resources;
+        info.encrypted = g.decrypted;
+    } else {
+        const u64 poolOff = resOff + resSize + rd32(f + 28), strOff = poolOff + poolSize;
+        if (strOff + stringSize > file.size()) throw Error("The game file is damaged or incomplete.");
         code.assign(f + kHeaderSize, f + kHeaderSize + codeSize);
         data.assign(f + kHeaderSize + codeSize, f + resOff);
+        poolBytes.assign(f + poolOff, f + strOff);
+        strings_.assign(f + strOff, f + strOff + stringSize);
     }
-    u64 poolOff = resOff + resSize;
-    u64 strOff = poolOff + poolCount * 8;
-    strings_.assign(f + strOff, f + strOff + stringSize);
 
-    pool.reserve(size_t(poolCount));
-    for (u64 i = 0; i < poolCount; i++) {
-        u32 head = rd32(f + poolOff + i * 8);
-        pool.push_back({PoolType(head & 15), u8((head >> 4) & 15), head >> 8, rd32(f + poolOff + i * 8 + 4)});
+    pool.reserve(poolBytes.size() / 8);
+    for (size_t i = 0; i + 8 <= poolBytes.size(); i += 8) {
+        u32 head = rd32(&poolBytes[i]);
+        pool.push_back({PoolType(head & 15), u8((head >> 4) & 15), head >> 8, rd32(&poolBytes[i + 4])});
     }
 
     std::vector<u32> offsets;
-    for (u64 p = resOff; p + 4 <= poolOff; p += 4) {
+    for (u64 p = resOff; p + 4 <= resOff + resSize; p += 4) {
         u32 v = rd32(f + p);
         if (v == 0) break;
         if (v > resSize) throw Error("The game file is damaged (bad resource table).");

@@ -1,7 +1,4 @@
-// Packed games, made here from the demo game in every arrangement that the
-// unpacker knows about.
-#include <functional>
-
+// Packed games, made here from the demo game.
 #include "asm.h"
 #include "check.h"
 #include "compress.h"
@@ -12,48 +9,6 @@
 using namespace mpx;
 
 namespace {
-Bytes headerOnly(const Packed& p) { return withLzHeader(p); }
-Bytes sizeAndHeader(const Packed& p) { return withSize(withLzHeader(p)); }
-Bytes sizeOnly(const Packed& p) { return withSize(p.bits); }
-Bytes settingsAndSize(const Packed& p) {
-    Bytes b;
-    push16(b, u32(p.length)), push16(b, u32(p.offset));
-    append(b, withSize(p.bits));
-    return b;
-}
-using Wrap = Bytes (*)(const Packed&);
-const Wrap kWraps[] = {headerOnly, sizeAndHeader, sizeOnly, settingsAndSize};
-
-enum class Data { Packed, Plain, Together };
-enum class End { Absolute, AfterHeader, Unknown }; // meaning of the field at 28
-
-struct Source {
-    Bytes file, code, data, rest;
-};
-Source split(const Bytes& file) {
-    size_t code = rd32(&file[12]), data = rd32(&file[16]);
-    auto at = file.begin() + 40;
-    return {file, Bytes(at, at + code), Bytes(at + code, at + code + data), Bytes(at + code + data, file.end())};
-}
-
-using Cipher = std::function<Bytes(Bytes)>;
-Bytes makePacked(const Source& s, Wrap wrap, Data mode, End end, bool aligned, const Cipher& cipher = nullptr) {
-    Bytes out(s.file.begin(), s.file.begin() + 40);
-    auto pad = [&] { while (aligned && out.size() % 4) out.push_back(0); };
-    Bytes first = s.code;
-    if (mode == Data::Together) append(first, s.data);
-    Bytes stream = wrap(pack(first, 6, 11));
-    append(out, cipher ? cipher(stream) : stream);
-    pad();
-    if (mode == Data::Packed) append(out, wrap(pack(s.data, 5, 10)));
-    if (mode == Data::Plain) append(out, s.data);
-    pad();
-    if (end == End::Unknown) wr32(&out[8], rd32(&out[8]) | 0x80000000u);
-    else wr32(&out[28], u32(out.size()) - (end == End::AfterHeader ? 40 : 0));
-    append(out, s.rest);
-    return out;
-}
-
 bool same(const Executable& a, const Executable& b) {
     bool pool = a.pool.size() == b.pool.size();
     for (size_t i = 0; pool && i < a.pool.size(); i++)
@@ -67,7 +22,7 @@ void testChecksum() {
 }
 
 void testRoundTrip() {
-    const Bytes code = split(buildDemo()).code;
+    const Bytes code = Executable(buildDemo()).code;
     for (int length = 1; length <= 9; length++) {
         for (int offset : {5, 9, 13}) {
             Packed p = pack(code, length, offset);
@@ -83,38 +38,29 @@ void testRoundTrip() {
     }
 }
 
-void testArrangements() {
+// Every part can be packed or not.
+void testParts() {
     const Bytes plain = buildDemo();
-    const Source s = split(plain);
     const Executable expected(plain);
-    int n = 0;
-    for (Wrap wrap : kWraps) {
-        for (Data mode : {Data::Packed, Data::Plain, Data::Together})
-            for (End end : {End::Absolute, End::AfterHeader, End::Unknown})
-                for (bool aligned : {true, false}) {
-                    n++;
-                    try {
-                        CHECK(same(Executable(makePacked(s, wrap, mode, end, aligned)), expected));
-                    } catch (const Error& e) {
-                        failures++;
-                        std::cerr << "arrangement " << n << ": " << e.what() << "\n";
-                    }
-                }
-    }
-    CHECK_EQ(n, 72);
+    for (int keep = 0; keep < 16; keep++) CHECK(same(Executable(packGame(plain, keep)), expected));
+    CHECK(packGame(plain).size() < plain.size());
 }
 
-// A game without data, and one whose code is a single instruction.
-void testSmallGames() {
+// Empty parts are left out: this one has no data, and nothing worth packing.
+void testSmallGame() {
     Asm a;
     a.set(Asm::S0, 5);
     a.call("vTerminateVMGP");
     const Bytes plain = a.build();
-    // Too short to tell the settings apart: refused, not guessed.
-    CHECK(fails([&] { Executable e(makePacked(split(plain), sizeOnly, Data::Plain, End::Absolute, true)); }));
-    for (Wrap wrap : {headerOnly, sizeAndHeader})
-        for (Data mode : {Data::Packed, Data::Plain})
-            CHECK(same(Executable(makePacked(split(plain), wrap, mode, End::Absolute, true)), Executable(plain)));
+    for (int keep = 0; keep < 16; keep++) CHECK(same(Executable(packGame(plain, keep)), Executable(plain)));
+}
+
+// Without the checksum, which the phones did not look at.
+void testNoChecksum() {
+    const Bytes plain = buildDemo();
+    Bytes game = packGame(plain);
+    game[44 + 12] = game[44 + 13] = 0;
+    CHECK(same(Executable(game), Executable(plain)));
 }
 
 u32 encryptWord(u32 w, const u32 key[4]) {
@@ -141,31 +87,25 @@ void testEncrypted() {
     CHECK(key[0] && key[1]);
 
     const Bytes plain = a.build();
-    const Source s = split(plain);
     const Executable expected(plain);
-    for (Wrap wrap : {headerOnly, sizeAndHeader, sizeOnly})
-        for (Data mode : {Data::Packed, Data::Plain, Data::Together})
-            for (bool plainSize : {false, true}) {
-                if (plainSize && wrap == headerOnly) continue;
-                Bytes game = makePacked(s, wrap, mode, End::Absolute, true, [&](Bytes b) {
-                    while (b.size() % 4) b.push_back(0);
-                    for (size_t i = plainSize ? 4 : 0; i < b.size(); i += 4) wr32(&b[i], encryptWord(rd32(&b[i]), key));
+    for (int keep : {0, int(KeepData), int(KeepPool | KeepNames)})
+        for (bool plainSize : {false, true})
+            for (bool padded : {false, true}) {
+                const Bytes game = packGame(plain, keep, [&](Bytes b) {
+                    while (padded && b.size() % 4) b.push_back(0);
+                    wr32(&b[0], u32(b.size() - 4));
+                    for (size_t i = plainSize ? 4 : 0; i + 4 <= b.size(); i += 4) wr32(&b[i], encryptWord(rd32(&b[i]), key));
                     return b;
                 });
-                try {
-                    Executable e(game);
-                    CHECK(e.info.encrypted && same(e, expected));
-                } catch (const Error& e) {
-                    failures++;
-                    std::cerr << "encrypted: " << e.what() << "\n";
-                }
+                Executable e(game);
+                CHECK(e.info.encrypted && same(e, expected));
             }
 }
 
 // With a checksum, damage to the packed part never goes unnoticed.
 void testDamage() {
     const Bytes plain = buildDemo();
-    const Bytes good = makePacked(split(plain), sizeAndHeader, Data::Packed, End::Absolute, true);
+    const Bytes good = packGame(plain);
     const Executable expected(plain);
     const size_t end = rd32(&good[28]);
     u32 seed = 99;
@@ -200,8 +140,8 @@ void testDamage() {
 
 int main() {
     const std::pair<const char*, void (*)()> tests[] = {
-        {"checksum", testChecksum}, {"round trip", testRoundTrip}, {"arrangements", testArrangements},
-        {"small games", testSmallGames}, {"encrypted", testEncrypted}, {"damage", testDamage},
+        {"checksum", testChecksum}, {"round trip", testRoundTrip}, {"parts", testParts},
+        {"small game", testSmallGame}, {"no checksum", testNoChecksum}, {"encrypted", testEncrypted}, {"damage", testDamage},
     };
     return runTests(tests);
 }

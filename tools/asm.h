@@ -96,7 +96,7 @@ public:
 
         Bytes out = {'V', 'M', 'G', 'P'};
         push32(out, heap / 4);
-        push32(out, (stack / 4) << 16);
+        push32(out, stack / 4);
         for (u32 v : {u32(code.size()), u32(data.size()), 0u, u32(table.size()), 0u, u32(pool_.size()), u32(strings_.size())}) push32(out, v);
         for (const Bytes* b : {&code, &data, &table}) out.insert(out.end(), b->begin(), b->end());
         for (auto& p : pool_) {

@@ -19,10 +19,8 @@ bool lzReadHeader(const u8* data, size_t size, LzHeader& hdr);
 // Decodes the bits that follow the header.
 Bytes lzDecompress(const LzHeader& hdr, const u8* body, size_t size);
 // Strict variant: false unless the data is sound and gives exactly
-// `hdr.unpackedSize` bytes. `used` is the number of bytes read, `oddities` how
-// often the data is not what the original packer would have written: it always
-// takes the longest repeat, never lets one overlap itself and ends with zeros.
-bool lzDecode(const LzHeader& hdr, const u8* body, size_t size, Bytes& out, size_t& used, int* oddities = nullptr);
+// `hdr.unpackedSize` bytes. `used` is the number of bytes read.
+bool lzDecode(const LzHeader& hdr, const u8* body, size_t size, Bytes& out, size_t& used);
 u16 lzChecksum(const Bytes& unpacked);
 
 // Raw DEFLATE. Throws Error on corrupt input or when the output passes `limit`.
