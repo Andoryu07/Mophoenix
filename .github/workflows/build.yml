@@ -20,6 +20,8 @@ jobs:
           cmake --build build --config Release --parallel
       - name: Test
         run: ctest --test-dir build -C Release --output-on-failure
+      - name: Find a player on the local network
+        run: build\bin\Release\network_tests.exe --network
       - name: Make the setup program
         shell: pwsh
         run: |
@@ -68,6 +70,8 @@ jobs:
           cmake --build build --parallel
       - name: Test
         run: ctest --test-dir build --output-on-failure
+      - name: Find a player on the local network
+        run: build/bin/network_tests --network
       - name: Package
         run: |
           (cd build && cpack)
