@@ -26,6 +26,7 @@ add_library(mophoenix_core STATIC
     src/core/compress.cpp
     src/core/cpu.cpp
     src/core/gfx.cpp
+    src/core/gfx3d.cpp
     src/core/machine.cpp
     src/core/png.cpp
     src/core/util.cpp
