@@ -46,7 +46,14 @@ target_link_libraries(makedemo PRIVATE mophoenix_demo)
 
 # Shared by the Windows and SDL programs.
 find_package(Threads REQUIRED)
-add_library(mophoenix_app STATIC src/app/bindings.cpp src/app/controls_view.cpp src/app/library.cpp src/app/session.cpp src/app/settings.cpp)
+add_library(mophoenix_app STATIC 
+    src/app/art.cpp
+    src/app/bindings.cpp
+    src/app/frontend.cpp
+    src/app/library.cpp
+    src/app/painter.cpp
+    src/app/session.cpp
+    src/app/settings.cpp)
 target_include_directories(mophoenix_app PUBLIC src/app)
 target_link_libraries(mophoenix_app PUBLIC mophoenix_demo Threads::Threads)
 
@@ -57,7 +64,7 @@ if(WIN32)
     # The .rc file embeds the manifest.
     set_target_properties(Mophoenix PROPERTIES LINK_FLAGS "/MANIFEST:NO")
     target_include_directories(Mophoenix PRIVATE ${CMAKE_BINARY_DIR}/generated installer src/win)
-    target_link_libraries(Mophoenix PRIVATE mophoenix_app comctl32 comdlg32 d2d1 dwmapi dwrite ole32 shell32 uuid winmm)
+    target_link_libraries(Mophoenix PRIVATE mophoenix_app comdlg32 d2d1 dwmapi gdi32 ole32 shell32 uuid winmm)
 endif()
 
 # Everywhere else; on Windows only on request.
@@ -66,6 +73,7 @@ if(MOPHOENIX_SDL)
     find_package(SDL2 REQUIRED)
     add_executable(mophoenix-sdl src/sdl/main.cpp)
     set_target_properties(mophoenix-sdl PROPERTIES OUTPUT_NAME mophoenix)
+    target_include_directories(mophoenix-sdl PRIVATE ${CMAKE_BINARY_DIR}/generated)
     if(TARGET SDL2::SDL2)
         target_link_libraries(mophoenix-sdl PRIVATE mophoenix_app SDL2::SDL2)
     else()
@@ -101,3 +109,6 @@ add_test(NAME 3d COMMAND tests3d)
 add_executable(app_tests tests/app_tests.cpp)
 target_link_libraries(app_tests PRIVATE mophoenix_app)
 add_test(NAME app COMMAND app_tests)
+add_executable(ui_tests tests/ui_tests.cpp)
+target_link_libraries(ui_tests PRIVATE mophoenix_app)
+add_test(NAME ui COMMAND ui_tests)

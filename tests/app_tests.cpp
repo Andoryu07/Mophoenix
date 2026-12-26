@@ -5,11 +5,10 @@
 #include <functional>
 
 #include "asm.h"
+#include "bindings.h"
 #include "check.h"
-#include "controls_view.h"
 #include "demo.h"
 #include "library.h"
-#include "png.h"
 #include "session.h"
 #include "settings.h"
 
@@ -159,44 +158,6 @@ static void testBindings() {
     CHECK_EQ(pads.owner(PadY), 6); // a set of its own
 }
 
-static void testControlsView() {
-    Settings settings(kHome + std::string("/view.ini"));
-    std::vector<Codes> defaults(actions().size());
-    defaults[4] = {13};
-    Bindings keys(settings, "key.", defaults), pads(settings, "pad.", padDefaults());
-    ControlsView view(keys, pads, [](int code) { return "Key " + std::to_string(code); });
-    Screen s(ControlsView::kWidth, ControlsView::kHeight);
-    auto save = [&](const char* name) { // for a look at it
-        const Bytes png = encodePng(s.pixels.data(), s.width, s.height, 2);
-        writeFile(kHome + std::string("/") + name + ".png", png.data(), png.size());
-    };
-    view.open();
-    view.draw(s, {}, {}, nullptr);
-    save("controls-1");
-    CHECK(!view.press(77, false)); // nothing chosen yet
-    view.click(12 + 77, 36 + 138); // the middle of the phone's joystick
-    CHECK(view.listening());
-    view.draw(s, {}, {}, nullptr);
-    save("controls-2");
-    const std::vector<Color> before = s.pixels;
-    CHECK(view.press(77, false));
-    CHECK(!view.press(78, false)); // takes one at a time
-    CHECK_EQ(keys.owner(77), 4);
-    view.draw(s, {77}, {}, nullptr);
-    save("controls-3");
-    CHECK(s.pixels != before);
-    view.click(12 + 77, 36 + 117); // up
-    CHECK(view.press(PadA, true));
-    CHECK(view.takeMessage().find("Fire") != std::string::npos);
-    CHECK_EQ(pads.owner(PadA), 0);
-    CHECK(!view.done());
-    view.click(12 + 77, 36 + 117);
-    view.back();
-    CHECK(!view.listening() && !view.done());
-    view.back();
-    CHECK(view.done());
-}
-
 static void testCrash() {
     Asm a;
     a.word(0xEE);
@@ -213,7 +174,7 @@ int main() {
     makeDirs(kHome);
     const std::pair<const char*, void (*)()> tests[] = {
         {"settings", testSettings}, {"library", testLibrary}, {"session", testSession},
-        {"bindings", testBindings}, {"controls view", testControlsView}, {"release without frames", testReleaseWithoutFrames}, {"crash", testCrash},
+        {"bindings", testBindings}, {"release without frames", testReleaseWithoutFrames}, {"crash", testCrash},
     };
     return runTests(tests);
 }

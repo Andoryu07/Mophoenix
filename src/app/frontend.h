@@ -1,0 +1,201 @@
+// The whole interface: library, player bars, menus and the controls screen.
+// It looks like the display of a phone and is the same on every system. The
+// host shows the result and passes on what the user does.
+#pragma once
+#include <chrono>
+#include <map>
+#include <memory>
+
+#include "bindings.h"
+#include "painter.h"
+#include "session.h"
+#include "settings.h"
+
+namespace mpx {
+
+// What a key means to the interface, next to its code for the game.
+enum class Nav {
+    None, Up, Down, Left, Right, Enter, Esc, Delete, Insert, Home, End, PageUp, PageDown, F2, F3, F5, F8, F11, F12,
+    Reserved, // may not be used for a phone button
+    P, Pause, Tab,
+    Digit0, Digit1, Digit2, Digit3, Digit4, Digit5, Digit6, Digit7, Digit8, Digit9,
+};
+
+struct Host {
+    virtual ~Host() = default;
+    // From any thread
+    virtual void gameChanged() = 0;
+    virtual void vibrate(int ms) = 0;
+    // From the interface
+    virtual void refresh() = 0; // draw again soon
+    virtual void setTitle(const std::string& title) = 0;
+    virtual void connect(Session* session) = 0; // sound; null before the session goes away
+    virtual std::string keyName(int code) = 0;
+    virtual bool browse() = 0; // asks for games and calls add(); false when the system cannot
+    virtual void openFolder(const std::string& path) = 0;
+    virtual void showFile(const std::string& path) = 0;
+    virtual void openPage(const std::string& url) = 0;
+    virtual bool fullscreen() const = 0;
+    virtual void setFullscreen(bool on) = 0;
+    virtual void quit() = 0; // Esc in the library
+    virtual bool hasSystemMusic() const { return false; }
+    virtual void musicChanged() {}
+    virtual bool battery(int& percent, bool& charging) { return false; }
+};
+
+class Frontend {
+public:
+    Frontend(Host& host, const std::string& root, std::vector<Codes> keys, std::string version);
+    ~Frontend();
+
+    // What to show: the canvas, over the game's picture where it is transparent.
+    struct Frame {
+        const Screen* canvas = nullptr;
+        bool hasGame = false;
+        Picture game;
+        Box area;           // of the game, in canvas pixels
+        Color surround = 0; // around the picture
+        int scaling = 0;    // 0 whole multiples, 1 fill, 2 fill and smooth
+    };
+    const Frame& draw(int width, int height);
+    static constexpr int kMinWidth = 300, kMinHeight = 220;
+
+    void keyDown(int code, Nav nav, bool repeat);
+    void keyUp(int code);
+    void releaseKeys();
+    void setPads(const std::set<int>& pads, bool connected);
+    void mouseMove(int x, int y);
+    void click(int x, int y);
+    void rightClick(int x, int y);
+    void doubleClick(int x, int y);
+    void wheel(int steps); // positive is up
+    void setMinimised(bool on) { minimised_ = on, sync(); }
+    void tick(); // often
+
+    void add(const std::vector<std::string>& files, bool start);
+    void play(const std::string& id);
+    void leaveGame();
+    void toast(const std::string& s);
+    void problem(const std::string& s);
+
+    Library& library() { return library_; }
+    Settings& settings() { return settings_; }
+    Session* session() { return session_.get(); }
+    const Theme& theme() const;
+
+    // For tests
+    enum class View { Library, Game, Controls };
+    View view() const { return view_; }
+    int selected() const { return selected_; }
+    bool menuOpen() const { return !menus_.empty(); }
+    bool dialogOpen() const { return dialog_ != nullptr; }
+    bool listening() const { return listening_; }
+    const Bindings& keys() const { return keys_; }
+    const Bindings& pads() const { return padKeys_; }
+
+private:
+    using Action0 = std::function<void()>;
+    struct Item {
+        Icon icon;
+        std::string label, value;
+        bool more = false, ticked = false;
+        Action0 run;
+    };
+    struct Menu {
+        std::string title;
+        std::function<std::vector<Item>()> items;
+        int selected = 0, first = 0;
+    };
+    struct Dialog {
+        Icon icon;
+        std::string title, text, yes, no;
+        Action0 run;
+    };
+    struct Hot {
+        Box box;
+        Action0 left, right;
+    };
+    struct Softkey {
+        std::string key, label;
+        Action0 run;
+        bool enabled = true;
+    };
+    struct Thumb {
+        bool loaded = false, exists = false;
+        Picture tiny, full; // tiny for the list
+    };
+
+    void drawStatus(Painter& p);
+    void drawSoftkeys(Painter& p);
+    void drawLibrary(Painter& p, const Box& area);
+    void drawDetails(Painter& p, const Box& area);
+    void drawGame(Painter& p, const Box& area);
+    void drawControls(Painter& p, const Box& area);
+    void drawPhone(Painter& p, const Box& area);
+    int drawKeys(Painter& p, Bindings& b, int x, int y, int right, bool pad);
+    void drawMenu(Painter& p, int bottom);
+    void drawDialog(Painter& p, int bottom);
+    std::vector<Softkey> softkeys();
+    void hot(const Box& b, Action0 left, Action0 right = nullptr) { hots_.push_back({b, std::move(left), std::move(right)}); }
+    bool over(const Box& b) const { return !covered_ && b.has(mouseX_, mouseY_); }
+    const Hot* hotAt(int x, int y) const;
+
+    void openMenu(std::string title, std::function<std::vector<Item>()> items);
+    void closeMenus() { menus_.clear(), sync(); }
+    void back();
+    void chooseItem(int index);
+    void menuKey(Nav nav);
+    void mainMenu();
+    void gameMenu();
+    void choices(const std::string& title, const std::vector<std::string>& labels, int current, std::function<void(int)> chosen);
+    void ask(Dialog d);
+    void answer(bool yes);
+
+    void libraryKey(Nav nav, bool repeat);
+    void gameKey(int code, Nav nav);
+    void select(int index);
+    void openControls();
+    void closeControls();
+    void controlsKey(int code, Nav nav);
+    void chooseButton(int index);
+    void bind(Bindings& to, int code, const std::string& name);
+    void askRemove();
+    void askReset();
+    void addGames();
+    void about();
+    void saveState(bool load);
+    void screenshot();
+    void togglePause();
+    void toggleFullscreen();
+    void sync(); // tells the game what it may hear and whether it runs
+    int deviceFor(const Game& g) const;
+    const Game* current() const;
+    Thumb& thumb(const Game& g);
+    void redraw() { host_.refresh(); }
+
+    Host& host_;
+    std::string version_;
+    Library library_;
+    Settings settings_;
+    Bindings keys_, padKeys_;
+    std::unique_ptr<Session> session_;
+    std::unique_ptr<Screen> canvas_;
+    Frame frame_;
+
+    View view_ = View::Library, before_ = View::Library;
+    std::vector<Menu> menus_;
+    std::unique_ptr<Dialog> dialog_;
+    std::vector<Hot> hots_;
+    std::map<std::string, Thumb> thumbs_;
+    int mouseX_ = -1, mouseY_ = -1;
+    bool covered_ = false; // something in front takes the mouse
+    int selected_ = 0, first_ = 0, rows_ = 1;
+    int chosen_ = -1;    // button picked in the controls screen
+    int tabKey_ = 0;     // the code of Tab, which plays fast
+    bool listening_ = false, userPaused_ = false, minimised_ = false, padConnected_ = false;
+    std::set<int> down_, pads_;
+    std::string toast_, clock_;
+    std::chrono::steady_clock::time_point toastUntil_{};
+};
+
+} // namespace mpx
