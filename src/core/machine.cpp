@@ -160,6 +160,7 @@ void Machine::trap(u32 pc) {
 Machine::Stop Machine::run(u32 budget) {
     if (ended_) return Stop::Ended;
     frameDone_ = false;
+    polls_ = 0;
     if (dialog_.active) {
         runDialog();
         return Stop::Frame;

@@ -94,6 +94,8 @@ private:
     void trap(u32 pc) override;
     void log(const std::string& s) { if (cfg_.log) cfg_.log(s); }
     u32 ticks();
+    // A game that keeps asking is waiting; give the host time to sleep.
+    void polled() { if (++polls_ >= 64) cpu_.stop(); }
     void state(Archive& ar);
 
     // Arguments: four registers, then the stack. Results go to R0.
@@ -205,6 +207,7 @@ private:
     std::vector<std::string> functionNames_;
     std::set<std::string> missing_;
     int lastCall_ = -1;
+    int polls_ = 0; // clock and button checks since run() started
 
     u32 heapStart_ = 0, heapEnd_ = 0, stackTop_ = 0;
     std::map<u32, u32> used_, free_;

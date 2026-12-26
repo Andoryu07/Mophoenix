@@ -72,7 +72,10 @@ void Machine::vReceiveAny() {
 
 // ------------------------------------------------------- time and numbers
 
-void Machine::vGetTickCount() { ret(ticks()); }
+void Machine::vGetTickCount() {
+    polled();
+    ret(ticks());
+}
 void Machine::vGetTime() { ret(u32(std::time(nullptr))); }
 
 static void writeDate(Memory& mem, u32 a, bool utc) {
@@ -446,6 +449,7 @@ void Machine::vGetButtonData() {
     u32 b = input_.buttons;
     for (auto& k : kJoystickKeys)
         if (input_.keys.count(k.key)) b |= k.button;
+    polled();
     ret(b);
 }
 
