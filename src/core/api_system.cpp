@@ -403,10 +403,38 @@ bool Machine::finishWait() {
         if (state == Link::State::Waiting) return false;
         if (state == Link::State::Open) result = u32(w.handle);
         else streams_.erase(w.handle);
+    } else if (w.what == Wait::Answer || w.what == Wait::Headers) {
+        u32 code = 0, length = 0;
+        if (link) link->finish();
+        if (link && link->answer(code, length)) {
+            result = 0;
+            if (w.what == Wait::Answer) {
+                mem_.w32(arg(3) + 8, code);
+                mem_.w32(arg(3) + 12, length);
+                if (w.size) { // the game wants the first part right away
+                    wait_.what = Wait::Read;
+                    return finishWait();
+                }
+            } else if (u8* p = w.size ? mem_.ptr(w.address, w.size) : nullptr) {
+                const std::string lines = link->headers();
+                result = std::min(u32(lines.size()), w.size - 1);
+                std::memcpy(p, lines.data(), result);
+                p[result] = 0;
+            }
+        } else if (state != Link::State::Closed) {
+            return false;
+        }
     } else if (u8* p = mem_.ptr(w.address, w.size)) {
-        if (w.what == Wait::Read) {
+        if (w.what != Wait::Write) {
+            if (link) link->finish();
             result = link ? u32(link->receive(p, w.size)) : 0;
             if (!result && state != Link::State::Closed) return false;
+            if (result && w.what == Wait::ReadFrom) {
+                u32 address = 0, port = 0;
+                link->sender(address, port);
+                mem_.w32(arg(3) + 4, address);
+                mem_.w32(arg(3) + 8, port);
+            }
         } else if (state != Link::State::Closed) {
             if (!link->send(p, w.size)) return false;
             result = w.size;
@@ -419,12 +447,30 @@ bool Machine::finishWait() {
 
 void Machine::vStreamOpen() {
     const u32 mode = arg(1), type = mode & 0xFF;
-    if (type != TypeBluetooth && type != TypeInfrared) return ret(u32(openStream(type == TypeResource ? "" : cstr(arg(0)), mode)));
+    const bool waits = mode & ModeAccept;
+    if (type == TypeBluetooth || type == TypeInfrared) return openLink(mode, cfg_.link ? cfg_.link(waits) : nullptr);
+    if (type != TypeTcp && type != TypeUdp && type != TypeWeb) return ret(u32(openStream(type == TypeResource ? "" : cstr(arg(0)), mode)));
+    OnlineRequest r;
+    r.kind = type == TypeTcp ? OnlineRequest::Tcp : type == TypeUdp ? OnlineRequest::Udp : OnlineRequest::Web;
+    r.name = arg(0) ? cstr(arg(0)) : "";
+    if (type == TypeWeb) {
+        const u32 method = mode >> 16 & 7;
+        if (method > OnlineRequest::Options) return ret(~0u);
+        r.method = OnlineRequest::Method(method);
+        r.noData = mode & 0x80000;
+    } else {
+        r.waits = waits;
+        r.port = u16(mode >> 16);
+    }
+    openLink(mode, cfg_.online ? cfg_.online(r) : nullptr);
+}
+
+void Machine::openLink(u32 mode, std::shared_ptr<Link> link) {
+    if (!link) return ret(~0u);
     Stream s;
     s.mode = mode;
     s.remote = true;
-    s.link = cfg_.link ? cfg_.link((mode & ModeAccept) != 0) : nullptr;
-    if (!s.link) return ret(~0u);
+    s.link = std::move(link);
     const s32 h = nextStream_++;
     streams_[h] = std::move(s);
     wait({Wait::Open, h, 0, 0});
@@ -455,6 +501,30 @@ void Machine::vStreamWrite() {
     ret(n);
 }
 
+// Both take a structure that starts with its own size. Without it, they are
+// like the calls above.
+void Machine::vStreamFrom() {
+    Stream* s = stream(s32(arg(0)));
+    const u32 extra = arg(3), type = s ? s->mode & 0xFF : 0;
+    if (!s || !s->remote || !extra || (type != TypeUdp && type != TypeWeb)) return vStreamRead();
+    if (s32(arg(2)) < 0) return ret(~0u);
+    const Wait w = {Wait::ReadFrom, s32(arg(0)), arg(1), arg(2)};
+    if (type == TypeUdp) return w.size ? wait(w) : ret(0);
+    const u32 what = mem_.r32(extra + 4);
+    if (what > 1) return ret(~0u);
+    wait({what ? Wait::Answer : Wait::Headers, w.handle, w.address, w.size});
+}
+
+void Machine::vStreamTo() {
+    Stream* s = stream(s32(arg(0)));
+    const u32 extra = arg(3), type = s ? s->mode & 0xFF : 0;
+    if (s && s->link && extra) {
+        if (type == TypeUdp) s->link->aim(mem_.r32(extra + 4), mem_.r32(extra + 8));
+        if (type == TypeWeb && mem_.r32(extra + 4) == 0) s->link->setHeaders(mem_.r32(extra + 8) ? cstr(mem_.r32(extra + 8)) : "");
+    }
+    vStreamWrite();
+}
+
 void Machine::vStreamSeek() {
     Stream* s = stream(s32(arg(0)));
     if (!s || s->remote) return ret(~0u);
@@ -478,7 +548,11 @@ void Machine::vStreamReady() {
     polled();
     // A closed connection counts as readable; reading then returns 0.
     const bool open = s->link && s->link->state() == Link::State::Open;
-    ret(arg(1) & ((open ? u32(ModeWrite) : 0) | (!open || s->link->available() ? u32(ModeRead) : 0)));
+    if (open && (arg(1) & (ModeRead | ModeWrite)) == ModeRead) s->link->finish();
+    u32 ready = 0;
+    if (arg(1) & ModeRead && (!open || s->link->available())) ready |= ModeRead;
+    if (arg(1) & ModeWrite && open && s->link->writable()) ready |= ModeWrite;
+    ret(ready);
 }
 
 void Machine::vStreamMode() {
@@ -552,9 +626,9 @@ void Machine::vGetCaps() {
             mem_.w16(p + 10, 8);
         }
         break;
-    case 3: // communication: files, and maybe Bluetooth and infrared, which Sony Ericsson phones use through OBEX
+    case 3: // communication: files, and maybe TCP, UDP and the web, or Bluetooth and infrared, which Sony Ericsson phones use through OBEX
         mem_.w16(p, 4);
-        mem_.w16(p + 2, 1 | (cfg_.link ? 0x18 | (dev.vendor == kDevices[0].vendor ? 0x8000 : 0) : 0));
+        mem_.w16(p + 2, 1 | (cfg_.link ? 0x18 | (dev.vendor == kDevices[0].vendor ? 0x8000 : 0) : 0) | (cfg_.online ? 0x86 : 0));
         break;
     case 4: // system: Unicode, vibration
         mem_.w16(p, 12);
@@ -596,7 +670,8 @@ const std::vector<Machine::Api>& Machine::systemApi() {
         API(htonl), {"ntohl", &Machine::htonl}, API(vStrLen), API(vStrCpy), API(vStrCat), API(vStrCmp), API(vStrLenU),
         API(vStrCpyU), API(vStrToU), API(vitoa), API(vutoa), API(vatoi), API(vSprintf), API(vSprintfVa), API(DbgPrintf),
         API(vDecompHdr), API(vDecompress), API(vStreamOpen), API(vStreamRead), API(vStreamWrite), API(vStreamSeek),
-        API(vStreamClose), API(vStreamReady), API(vStreamMode), {"vStreamFrom", &Machine::vStreamRead}, {"vStreamTo", &Machine::vStreamWrite}, API(vGetButtonData), API(vTestKey), API(vScanKeys), API(vGetVMGPInfo),
+        API(vStreamClose), API(vStreamReady), API(vStreamMode), API(vStreamFrom), API(vStreamTo), API(vGetButtonData),
+        API(vTestKey), API(vScanKeys), API(vGetVMGPInfo),
         API(vUID), API(vMul16), API(vDiv16), API(vSinF16), API(vCosF16), {"vCheckDataCert", &Machine::returnOne},
         {"vCheckDataCertFile", &Machine::returnOne}, {"vCheckNetwork", &Machine::returnOne},
         {"vYieldToSystem", &Machine::returnZero},

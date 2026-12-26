@@ -390,7 +390,7 @@ void Machine::state(Archive& ar) {
     // Version 4 brought connections to other phones.
     if (version >= 4) ar.io(wait_);
     else wait_ = Wait();
-    if (wait_.what > Wait::Write) throw Error("Save state is damaged");
+    if (wait_.what > Wait::Headers) throw Error("Save state is damaged");
 }
 
 Bytes Machine::saveState() {

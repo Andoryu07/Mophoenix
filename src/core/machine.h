@@ -50,6 +50,8 @@ struct MachineConfig {
     // Bluetooth and infrared: waits for another phone, or looks for one.
     // Without it, games are told that the phone has neither.
     std::function<std::shared_ptr<Link>(bool accept)> link;
+    // Connections over the internet; games without it are told that there is none.
+    std::function<std::shared_ptr<Link>(const OnlineRequest&)> online;
 };
 
 class Machine final : private Cpu::Host {
@@ -134,8 +136,8 @@ private:
         std::string file; // save file name when writable
         bool writable = false, dirty = false;
         u32 mode = 0;
-        bool remote = false;        // leads to another phone
-        std::shared_ptr<Link> link; // null after loading a state: the other phone is gone
+        bool remote = false;        // leads to another phone or a server
+        std::shared_ptr<Link> link; // null after loading a state: the other side is gone
     };
     enum StreamMode : u32 {
         ModeRead = 0x100,
@@ -145,21 +147,25 @@ private:
         ModeNew = 0x2000,
         ModeAccept = 0x8000,
         TypeFile = 0,
+        TypeTcp = 1,
+        TypeUdp = 2,
         TypeBluetooth = 3,
         TypeInfrared = 4,
         TypeResource = 7,
+        TypeWeb = 8,
     };
     s32 openStream(const std::string& name, u32 mode);
     void flush(Stream& s);
     Stream* stream(s32 h);
     std::string savePath(const std::string& file) const { return cfg_.saveDir + "/" + file; }
     bool loadSave(const std::string& file, Bytes& out);
-    // A call that stops the game until the other phone does something
+    // A call that stops the game until the other side does something
     struct Wait {
-        enum What : u32 { Nothing, Open, Read, Write } what = Nothing;
+        enum What : u32 { Nothing, Open, Read, Write, ReadFrom, Answer, Headers } what = Nothing;
         s32 handle = 0;
         u32 address = 0, size = 0;
     };
+    void openLink(u32 mode, std::shared_ptr<Link> link);
     void wait(const Wait& w);
     bool finishWait();
 
@@ -226,7 +232,7 @@ private:
     void vStrLen(); void vStrCpy(); void vStrCat(); void vStrCmp(); void vStrLenU(); void vStrCpyU(); void vStrToU();
     void vitoa(); void vutoa(); void vatoi(); void vSprintf(); void vSprintfVa(); void DbgPrintf();
     void vDecompHdr(); void vDecompress(); void vStreamOpen(); void vStreamRead(); void vStreamWrite(); void vStreamSeek();
-    void vStreamClose(); void vStreamReady(); void vStreamMode(); void vGetButtonData(); void vTestKey(); void vScanKeys();
+    void vStreamClose(); void vStreamReady(); void vStreamMode(); void vStreamFrom(); void vStreamTo(); void vGetButtonData(); void vTestKey(); void vScanKeys();
     void vGetVMGPInfo(); void vUID(); void returnOne(); void returnZero();
     void vMul16(); void vDiv16(); void vSinF16(); void vCosF16();
 
