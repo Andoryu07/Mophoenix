@@ -24,6 +24,7 @@ add_library(mophoenix_core STATIC
     src/core/api_sound.cpp
     src/core/api_system.cpp
     src/core/audio.cpp
+    src/core/cab.cpp
     src/core/compress.cpp
     src/core/cpu.cpp
     src/core/gfx.cpp
