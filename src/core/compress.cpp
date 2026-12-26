@@ -112,6 +112,7 @@ public:
         return v;
     }
     void align() { acc_ = 0; count_ = 0; }
+    size_t position() const { return pos_; } // bytes begun
     u8 byte() {
         if (pos_ >= n_) throw Error("Compressed data is truncated");
         return d_[pos_++];
@@ -153,6 +154,12 @@ struct Huffman {
 } // namespace
 
 Bytes inflateRaw(const u8* data, size_t size, size_t limit) {
+    Bytes out;
+    inflateAppend(out, data, size, limit);
+    return out;
+}
+
+size_t inflateAppend(Bytes& out, const u8* data, size_t size, size_t limit) {
     static const u16 lenBase[] = {3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258};
     static const u8 lenExtra[] = {0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0};
     static const u16 distBase[] = {1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577};
@@ -160,7 +167,6 @@ Bytes inflateRaw(const u8* data, size_t size, size_t limit) {
     static const u8 order[] = {16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15};
 
     LsbBits in(data, size);
-    Bytes out;
     bool last = false;
     while (!last) {
         last = in.get(1) != 0;
@@ -235,7 +241,7 @@ Bytes inflateRaw(const u8* data, size_t size, size_t limit) {
             while (length--) out.push_back(out[out.size() - distance]);
         }
     }
-    return out;
+    return in.position();
 }
 
 // ---------------------------------------------------------------------- ZIP

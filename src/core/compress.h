@@ -25,6 +25,9 @@ u16 lzChecksum(const Bytes& unpacked);
 
 // Raw DEFLATE. Throws Error on corrupt input or when the output passes `limit`.
 Bytes inflateRaw(const u8* data, size_t size, size_t limit);
+// The same, but appends to `out` and may refer back to what is there already.
+// Returns how many bytes it read. `limit` is for all of `out`.
+size_t inflateAppend(Bytes& out, const u8* data, size_t size, size_t limit);
 
 struct ZipEntry {
     std::string name;
