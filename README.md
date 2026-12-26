@@ -1,0 +1,100 @@
+<p align="center"><img src="installer/mophoenix.png" width="112" alt=""></p>
+<h1 align="center">Mophoenix</h1>
+<p align="center">Play mophun games, the <code>.mpn</code> files from early 2000s phones, on your computer.</p>
+<p align="center"><a href="https://github.com/Andoryu07/Mophoenix/releases/latest"><b>Download for Windows and Linux</b></a></p>
+
+| | |
+| --- | --- |
+| ![The game library](docs/library.png) | ![A game running](docs/play.png) |
+
+mophun was a game platform for phones such as the Sony Ericsson T300, T310 and T610, years before app stores. Mophoenix emulates such a phone: its processor, screen, sound and keys.
+
+## Getting started on Windows
+
+1. Download `Mophoenix-Setup-….exe` from the [latest release](https://github.com/Andoryu07/Mophoenix/releases/latest) and run it. It needs Windows 10 or 11 and no administrator rights. The setup is not signed, so Windows may warn about an unknown publisher: choose **More info**, then **Run anyway**.
+2. Start Mophoenix. A small free game, Star Catcher, is there to try.
+3. Drop your own `.mpn` files, or `.zip` files with games inside, into the window. Click a game to play.
+
+Mophoenix comes without commercial games. Please use games that you own.
+
+## Controls
+
+| Phone | Keyboard | Gamepad |
+| --- | --- | --- |
+| Joystick | Arrow keys | D-pad or left stick |
+| Fire / OK | Enter, Space or Z | A |
+| Second fire | X or Ctrl | B |
+| Select / menu | C or Shift | X |
+| 0–9, *, # | Number keys, number pad, `-` and `=` | shoulder buttons for * and # (Windows) |
+
+On Windows you can change the keys under **Options → Controls**.
+
+| Key | |
+| --- | --- |
+| F5 / F8 | Save / load state |
+| P | Pause |
+| Tab (hold) | Fast forward |
+| F11 | Full screen |
+| F12 | Screenshot |
+| Esc | Back to the library |
+
+## When a game does not look or run right
+
+- **Wrong size or missing graphics:** many games were made for one phone. Try another one under **Options → Phone model**.
+- **Too fast or too slow:** change **Options → Speed limit for this game**.
+- **It stops with a message:** please [open an issue](https://github.com/Andoryu07/Mophoenix/issues) with the name of the game and the message. Do not attach the game.
+
+## What works
+
+| | |
+| --- | --- |
+| 2D games | Yes |
+| Encrypted games for Sony Ericsson phones | Yes |
+| Sound effects, tones, MIDI music | Yes |
+| Saves and save states | Yes |
+| 3D games | Not yet |
+| Packed Symbian and Pocket PC versions | Not yet |
+| Tracker music, Bluetooth, online features | No |
+
+This is a young project that has been tried with few commercial games so far. Reports are welcome.
+
+## Where your files are
+
+Games, saves, states and screenshots are in `%APPDATA%\Mophoenix` on Windows and `~/.local/share/mophoenix` on Linux. Uninstalling keeps them. The portable version keeps everything in its own `data` folder.
+
+## Linux
+
+Install the `.deb`, or unpack the `.tar.gz` and run `usr/bin/mophoenix` (it needs SDL2). The Linux version has a simpler, keyboard-driven library.
+
+## Building
+
+You need CMake 3.16 and a C++17 compiler. On Windows use Visual Studio 2022; elsewhere install the SDL2 development files.
+
+```
+cmake -S . -B build
+cmake --build build --config Release
+ctest --test-dir build -C Release
+```
+
+| Folder | |
+| --- | --- |
+| `src/core` | The emulator, without any dependencies |
+| `src/app` | Library, settings and real-time session |
+| `src/win`, `src/sdl` | The programs |
+| `tools` | `mpnrun`, which runs a game without a window; the assembler and the demo game |
+| `tests` | Tests, which need no game files |
+
+## Credits
+
+The mophun platform was documented by people who took old phones and SDKs apart. Mophoenix is a new implementation, and it would not exist without what they published:
+
+- [wolphun](https://github.com/klaxons1/wolphun) by klaxons1
+- [nofun](https://github.com/RadratSoftworks/nofun) by RadratSoftworks
+- [MPN-Specification](https://github.com/modezair/MPN-Specification) by modezair
+- [MoRePhun](https://github.com/Luca1991/MoRePhun) by Luca1991
+
+mophun was made by Synergenix Interactive. This project is not affiliated with them or with any phone manufacturer.
+
+## Licence
+
+[GNU General Public License, version 3](LICENSE) or later.
