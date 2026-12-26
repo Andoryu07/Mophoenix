@@ -12,6 +12,7 @@ bool lzReadHeader(const u8* d, size_t size, LzHeader& hdr) {
     hdr.offsetBits = d[3];
     hdr.unpackedSize = rd32(d + 4);
     hdr.packedSize = rd32(d + 8);
+    hdr.checksum = rd16(d + 12);
     return hdr.maxLengthBits <= 24 && hdr.offsetBits <= 24;
 }
 
@@ -20,6 +21,7 @@ class MsbBits {
 public:
     MsbBits(const u8* d, size_t n) : d_(d), bits_(u64(n) * 8) {}
     bool more() const { return pos_ < bits_; }
+    u64 position() const { return pos_; }
     u32 get(int n) {
         u32 v = 0;
         while (n-- > 0) {
@@ -34,16 +36,21 @@ private:
     const u8* d_;
     u64 bits_, pos_ = 0;
 };
-} // namespace
 
-Bytes lzDecompress(const LzHeader& h, const u8* body, size_t size) {
-    if (h.unpackedSize > 64u << 20) throw Error("LZ data is unreasonably large");
-    Bytes out;
-    out.reserve(h.unpackedSize);
-    MsbBits in(body, size);
-    while (out.size() < h.unpackedSize && in.more()) {
+enum class LzEnd { Complete, OutOfData, Corrupt };
+
+LzEnd lzRun(const LzHeader& h, MsbBits& in, Bytes& out, bool& overrun, int& oddities) {
+    const u32 longest = (1u << h.maxLengthBits) + 1;
+    size_t ended = 0; // where the last repeat stopped, if it could have gone on
+    u8 next = 0;
+    auto check = [&](size_t at) { oddities += ended && at == ended && out[at] == next; };
+    overrun = false;
+    oddities = 0;
+    while (out.size() < h.unpackedSize) {
+        if (!in.more()) return LzEnd::OutOfData;
         if (!in.get(1)) {
             out.push_back(u8(in.get(8)));
+            check(out.size() - 1);
             continue;
         }
         // Length: a unary bit count, then that many bits below an implied 1.
@@ -51,10 +58,58 @@ Bytes lzDecompress(const LzHeader& h, const u8* body, size_t size) {
         while (n < h.maxLengthBits && in.get(1)) n++;
         u32 length = n ? ((1u << n) | in.get(n)) + 1 : 2;
         u32 distance = length == 2 ? in.get(8) + 2 : in.get(h.offsetBits) + length;
-        if (distance > out.size()) throw Error("LZ data is corrupt");
-        for (u32 i = 0; i < length && out.size() < h.unpackedSize; i++) out.push_back(out[out.size() - distance]);
+        if (distance > out.size()) return LzEnd::Corrupt;
+        if (length > h.unpackedSize - out.size()) {
+            length = u32(h.unpackedSize - out.size());
+            overrun = true;
+        }
+        const size_t start = out.size();
+        for (u32 i = 0; i < length; i++) out.push_back(out[out.size() - distance]);
+        check(start);
+        ended = length < longest && length < distance ? out.size() : 0;
+        next = out[out.size() - distance];
+        oddities += length > distance;
     }
+    return LzEnd::Complete;
+}
+} // namespace
+
+Bytes lzDecompress(const LzHeader& h, const u8* body, size_t size) {
+    if (h.unpackedSize > 64u << 20) throw Error("LZ data is unreasonably large");
+    Bytes out;
+    out.reserve(h.unpackedSize);
+    MsbBits in(body, size);
+    bool overrun;
+    int oddities;
+    if (lzRun(h, in, out, overrun, oddities) == LzEnd::Corrupt) throw Error("LZ data is corrupt");
     return out;
+}
+
+bool lzDecode(const LzHeader& h, const u8* body, size_t size, Bytes& out, size_t& used, int* oddities) {
+    out.clear();
+    if (h.unpackedSize > 64u << 20) return false;
+    MsbBits in(body, size);
+    bool overrun;
+    int odd;
+    if (lzRun(h, in, out, overrun, odd) != LzEnd::Complete || overrun) return false;
+    used = size_t((in.position() + 7) / 8);
+    if (used > size) return false;
+    if (oddities) {
+        if (int rest = int(in.position() & 7)) odd += in.get(8 - rest) != 0;
+        *oddities = odd;
+    }
+    return true;
+}
+
+u16 lzChecksum(const Bytes& data) {
+    // CRC-16/X-25, stored with its bytes swapped.
+    u32 crc = 0xFFFF;
+    for (u8 b : data) {
+        crc ^= b;
+        for (int i = 0; i < 8; i++) crc = (crc >> 1) ^ (crc & 1 ? 0x8408 : 0);
+    }
+    crc ^= 0xFFFF;
+    return u16(crc >> 8 | crc << 8);
 }
 
 // ------------------------------------------------------------------ DEFLATE
