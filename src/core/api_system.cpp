@@ -489,7 +489,9 @@ void Machine::vGetCaps() {
     switch (arg(0)) {
     case 0: // video
         mem_.w16(p, 8);
-        mem_.w16(p + 2, 7);
+        // The format of the screen (RGB332). 3D games also look for the 3D flag,
+        // while some 2D games refuse to run when they see it.
+        mem_.w16(p + 2, exe_->info.uses3D ? 0x1007 : 7);
         mem_.w16(p + 4, u32(dev.width));
         mem_.w16(p + 6, u32(dev.height));
         break;
@@ -535,10 +537,6 @@ void Machine::vUID() { ret(0x4D504F58); }
 void Machine::returnOne() { ret(1); }
 void Machine::returnZero() { ret(0); }
 
-void Machine::unsupported3D() {
-    throw Error("This is a 3D game. Mophoenix does not support mophun's 3D functions yet.");
-}
-
 const std::vector<Machine::Api>& Machine::systemApi() {
 #define API(n) {#n, &Machine::n}
     static const std::vector<Api> list = {
@@ -554,7 +552,7 @@ const std::vector<Machine::Api>& Machine::systemApi() {
         API(vStreamClose), API(vStreamReady), API(vGetButtonData), API(vTestKey), API(vScanKeys), API(vGetVMGPInfo),
         API(vUID), API(vMul16), API(vDiv16), API(vSinF16), API(vCosF16), {"vCheckDataCert", &Machine::returnOne},
         {"vCheckDataCertFile", &Machine::returnOne}, {"vCheckNetwork", &Machine::returnOne},
-        {"vYieldToSystem", &Machine::returnZero}, {"vInit3D", &Machine::unsupported3D},
+        {"vYieldToSystem", &Machine::returnZero},
     };
 #undef API
     return list;

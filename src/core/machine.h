@@ -8,6 +8,7 @@
 #include "audio.h"
 #include "cpu.h"
 #include "gfx.h"
+#include "gfx3d.h"
 #include "vmgp.h"
 
 namespace mpx {
@@ -83,6 +84,7 @@ private:
         Fn fn;
     };
     static const std::vector<Api>& graphicsApi();
+    static const std::vector<Api>& graphics3dApi();
     static const std::vector<Api>& systemApi();
     static const std::vector<Api>& soundApi();
 
@@ -166,6 +168,17 @@ private:
     FontSource& fontSource() { return cfg_.font ? *cfg_.font : builtinFont(); }
     void format(u32 out, u32 fmt, u32 args);
 
+    // 3D helpers
+    Vec3 vec3(u32 address) const;
+    void putVec3(u32 address, Vec3 v);
+    void putVec4(u32 address, Vec4 v);
+    Mat4 matrix(u32 address) const;
+    Rgbf bgr(u32 address) const;
+    u32 listLength(u32 address, s64 count, u32 size) const;
+    void projectVectors(u32 size);
+    void collideLine(u32 hit, u32 line, u32 poly, u32 plane);
+    void drawMesh(u32 mesh, u32 indices, s64 count, u32 topology);
+
     // API: graphics
     void vClearScreen(); void vFlipScreen(); void vSetForeColor(); void vSetBackColor();
     void vSetPaletteEntry(); void vGetPaletteEntry(); void vSetPalette(); void vFindRGBIndex();
@@ -187,18 +200,38 @@ private:
     void vitoa(); void vutoa(); void vatoi(); void vSprintf(); void vSprintfVa(); void DbgPrintf();
     void vDecompHdr(); void vDecompress(); void vStreamOpen(); void vStreamRead(); void vStreamWrite(); void vStreamSeek();
     void vStreamClose(); void vStreamReady(); void vGetButtonData(); void vTestKey(); void vScanKeys();
-    void vGetVMGPInfo(); void vUID(); void returnOne(); void returnZero(); void unsupported3D();
+    void vGetVMGPInfo(); void vUID(); void returnOne(); void returnZero();
     void vMul16(); void vDiv16(); void vSinF16(); void vCosF16();
+
+    // API: 3D
+    void vMul(); void vDiv(); void vSqrt(); void vPow(); void vSin(); void vCos(); void vTan();
+    void vSetMatrixMode(); void vMatrixIdentity(); void vMatrixSetCurrent(); void vMatrixGetCurrent();
+    void vMatrixSetProjection(); void vMatrixSetLight(); void vMatrixMultiply(); void vMatrixMultiply3x3();
+    void vMatrixInvert(); void vMatrixTranspose(); void vMatrixTranslate(); void vMatrixScale(); void vMatrixRotateX();
+    void vMatrixRotateY(); void vMatrixRotateZ(); void vMatrixRotateVector(); void vMatrixPerspective();
+    void vMatrixOrtho(); void vMatrixLookAt();
+    void vVectorAdd(); void vVectorSub(); void vVectorMul(); void vVectorNormalize(); void vCrossProduct();
+    void vDotProduct(); void vVectorArrayAdd(); void vVectorArrayDelta(); void vVectorTransformV3();
+    void vVectorTransformV4(); void vVectorProjectV3(); void vVectorProjectV4();
+    void vCreatePlaneFromPoly(); void vCollisionVectorPoly(); void vCollisionVectorPlane(); void vCollisionPointBox();
+    void vCollisionBoxBox(); void vBoxInViewFrustum();
+    void vInit3D(); void vSetViewport(); void vSetRenderState(); void vSetZBuffer(); void vGetZBufferValue();
+    void vSetTexture(); void vCreateTexture(); void vSetActiveTexture(); void vDeleteTexture(); void vDeleteAllTextures();
+    void vGetInteger(); void vSetFogColor(); void vSetAmbientLight(); void vResetLights(); void vSetCameraPos();
+    void vSetLight(); void vSetMaterial(); void vSetMaterial2(); void vLightPoint();
+    void vRenderPrimitive(); void vRenderPrimitiveIndexed(); void vDrawPolygon(); void vDrawBillboard();
 
     // API: sound
     void vPlayResource(); void vBeep(); void vSoundInit(); void vSoundGetHandle(); void vSoundCtrl(); void vSoundCtrlEx();
-    void vSoundDispose(); void vSoundDisposeHandle(); void vMusicFail();
+    void vSoundDispose(); void vSoundDisposeHandle();
 
     std::shared_ptr<const Executable> exe_;
     MachineConfig cfg_;
     Memory mem_;
     Cpu cpu_;
     Screen screen_;
+    Renderer3D gl_;
+    std::vector<Vertex3D> vertices_; // of the mesh being drawn
     std::vector<Color> shown_;
     Audio audio_;
     Input input_;

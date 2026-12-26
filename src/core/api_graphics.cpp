@@ -12,6 +12,7 @@ void Machine::vFrameTickCount() { ret(frames_); }
 
 void Machine::vFlipScreen() {
     shown_ = screen_.pixels;
+    gl_.clearDepth(); // some games never do
     frames_++;
     frameDone_ = true;
     for (auto& s : streams_)

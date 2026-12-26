@@ -58,17 +58,16 @@ void Machine::vSoundDisposeHandle() {
     ret(0);
 }
 
-// Tracker music (the vMusic module) is not supported; games carry on silently.
-void Machine::vMusicFail() { ret(~0u); }
-
+// Tracker music (the vMusic module) stays silent, but games are told that all
+// is well: some give up when their music cannot be loaded.
 const std::vector<Machine::Api>& Machine::soundApi() {
 #define API(n) {#n, &Machine::n}
     static const std::vector<Api> list = {
         API(vPlayResource), API(vBeep), API(vSoundInit), API(vSoundGetHandle), {"vSoundLoad", &Machine::vSoundGetHandle},
         API(vSoundCtrl), API(vSoundCtrlEx), API(vSoundDispose), API(vSoundDisposeHandle),
-        {"vMusicInit", &Machine::returnZero}, {"vMusicLoad", &Machine::vMusicFail},
-        {"vMusicGetHandle", &Machine::vMusicFail}, {"vMusicCtrl", &Machine::vMusicFail},
-        {"vMusicCtrlEx", &Machine::vMusicFail}, {"vMusicDispose", &Machine::returnZero},
+        {"vMusicInit", &Machine::returnZero}, {"vMusicLoad", &Machine::returnOne},
+        {"vMusicGetHandle", &Machine::returnOne}, {"vMusicCtrl", &Machine::returnZero},
+        {"vMusicCtrlEx", &Machine::returnZero}, {"vMusicDispose", &Machine::returnZero},
         {"vMusicDisposeHandle", &Machine::returnZero},
     };
 #undef API

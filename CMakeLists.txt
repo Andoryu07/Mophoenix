@@ -19,6 +19,7 @@ else()
 endif()
 
 add_library(mophoenix_core STATIC
+    src/core/api_3d.cpp
     src/core/api_graphics.cpp
     src/core/api_sound.cpp
     src/core/api_system.cpp

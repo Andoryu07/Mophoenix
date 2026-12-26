@@ -36,7 +36,8 @@ int guessDevice(const std::string& fileName, const GameInfo& info) {
 
 Machine::Machine(std::shared_ptr<const Executable> exe, MachineConfig config)
     : exe_(std::move(exe)), cfg_(std::move(config)), cpu_(mem_, *this),
-      screen_(kDevices.at(size_t(cfg_.device)).width, kDevices.at(size_t(cfg_.device)).height) {
+      screen_(kDevices.at(size_t(cfg_.device)).width, kDevices.at(size_t(cfg_.device)).height),
+      gl_(screen_, mem_) {
     shown_ = screen_.pixels;
     clockBase_ = cfg_.clock ? cfg_.clock() : 0;
     // Honey Cave 2 draws its sprites in opaque mode and still relies on black
@@ -87,7 +88,7 @@ void Machine::link() {
     auto base = [&](u32 section) { return section == 1 ? codeAt : section == 2 ? dataAt : bssAt; };
 
     std::unordered_map<std::string, Fn> known;
-    for (const auto* list : {&graphicsApi(), &systemApi(), &soundApi()})
+    for (const auto* list : {&graphicsApi(), &graphics3dApi(), &systemApi(), &soundApi()})
         for (const Api& a : *list) known[a.name] = a.fn;
 
     cpu_.pool.resize(exe_->pool.size());
@@ -261,7 +262,7 @@ void Machine::endTask() {
 
 // ------------------------------------------------------------ save states
 
-static constexpr u32 kStateMagic = 0x3153584D, kStateVersion = 1; // "MXS1"
+static constexpr u32 kStateMagic = 0x3153584D, kStateVersion = 2; // "MXS1"
 
 static u32 checksum(const Bytes& b) {
     u32 h = 2166136261u;
@@ -298,7 +299,7 @@ void Machine::state(Archive& ar) {
     ar.io(id);
     ar.io(device);
     ar.io(memSize);
-    if (magic != kStateMagic || version != kStateVersion) throw Error("This save state was made by another version.");
+    if (magic != kStateMagic || version < 1 || version > kStateVersion) throw Error("This save state was made by another version.");
     if (id != checksum(exe_->code)) throw Error("This save state belongs to another game.");
     if (device != u32(cfg_.device)) throw Error("This save state was made with another phone model.");
     if (memSize != mem_.b.size()) throw Error("Save state is damaged");
@@ -369,6 +370,8 @@ void Machine::state(Archive& ar) {
     ar.str(dialog_.text);
     if (dialog_.active && dialog_.under.size() != screen_.pixels.size()) throw Error("Save state is damaged");
     audio_.state(ar);
+    // Version 1 had no 3D support.
+    if (version >= 2) gl_.state(ar);
 }
 
 Bytes Machine::saveState() {
