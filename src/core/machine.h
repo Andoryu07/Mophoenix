@@ -1,0 +1,233 @@
+// A complete mophun device: processor, memory, system API and peripherals.
+#pragma once
+#include <functional>
+#include <map>
+#include <memory>
+#include <set>
+
+#include "audio.h"
+#include "cpu.h"
+#include "gfx.h"
+#include "vmgp.h"
+
+namespace mpx {
+
+struct DeviceProfile {
+    const char* name;
+    int width, height;
+    u32 model, vendor;
+};
+extern const std::vector<DeviceProfile> kDevices;
+// Picks a phone for a game from hints in its file name, e.g. "[T300]".
+int guessDevice(const std::string& fileName, const GameInfo& info);
+
+enum Button : u32 {
+    BtnUp = 0x1,
+    BtnDown = 0x2,
+    BtnLeft = 0x4,
+    BtnRight = 0x8,
+    BtnFire = 0x10,
+    BtnSelect = 0x20,
+    BtnFire2 = 0x100,
+};
+
+struct Input {
+    u32 buttons = 0;
+    std::set<u32> keys; // phone keypad: '0'..'9', '*', '#', or vendor codes
+};
+
+struct MachineConfig {
+    int device = 2;
+    std::string saveDir; // empty: keep saves in memory only
+    std::string gameDir; // where companion files of the game may be
+    std::string language = "en";
+    FontSource* font = nullptr;
+    std::function<u32()> clock;              // milliseconds, monotonic
+    std::function<void(const std::string&)> log;
+    std::function<void(int)> vibrate;        // milliseconds, 0 = stop
+};
+
+class Machine final : private Cpu::Host {
+public:
+    Machine(std::shared_ptr<const Executable> exe, MachineConfig config);
+    ~Machine() override;
+
+    enum class Stop { Frame, Slice, Ended };
+    // Runs until the game shows a frame, `budget` instructions have been
+    // executed, or the game ends. Throws Error if the game crashes.
+    Stop run(u32 budget);
+
+    void setInput(const Input& in) { input_ = in; }
+    const Screen& screen() const { return screen_; }
+    // The last frame that the game finished.
+    const std::vector<Color>& frame() const { return shown_; }
+    Audio& audio() { return audio_; }
+    u32 frameCount() const { return frames_; }
+    u64 instructions() const { return cpu_.executed; }
+    const Executable& executable() const { return *exe_; }
+
+    Bytes saveState();
+    void loadState(const Bytes& data);
+    void flushSaves();
+
+    // For tests and tools
+    Memory& memory() { return mem_; }
+    Cpu& cpu() { return cpu_; }
+    const std::set<std::string>& missingFunctions() const { return missing_; }
+    std::string lastCall() const { return lastCall_ < 0 ? "none" : functionNames_[size_t(lastCall_)]; }
+
+private:
+    using Fn = void (Machine::*)();
+    struct Api {
+        const char* name;
+        Fn fn;
+    };
+    static const std::vector<Api>& graphicsApi();
+    static const std::vector<Api>& systemApi();
+    static const std::vector<Api>& soundApi();
+
+    void load();
+    void link();
+    void systemCall(int function) override;
+    void yieldTask() override;
+    void endTask() override;
+    void trap(u32 pc) override;
+    void log(const std::string& s) { if (cfg_.log) cfg_.log(s); }
+    u32 ticks();
+    void state(Archive& ar);
+
+    // Arguments: four registers, then the stack. Results go to R0.
+    u32 arg(int i) const { return i < 4 ? cpu_.reg[Cpu::P0 + i] : mem_.r32(cpu_.reg[Cpu::SP] + u32(i - 4) * 4); }
+    s16 arg16(int i) const { return s16(arg(i)); }
+    void ret(u32 v) { cpu_.reg[Cpu::R0] = v; }
+    std::vector<u32> text(u32 addr, bool wide) const;
+    std::string cstr(u32 addr) const;
+
+    // Heap
+    u32 alloc(u32 size);
+    void release(u32 addr);
+    u32 heapFree() const;
+
+    // Tasks
+    struct Task {
+        s32 id = 0;
+        u32 regs[33] = {};
+        u32 stack = 0;
+        u32 mail = 0;
+    };
+    void saveTask();
+    bool resumeNext();
+    Task* findTask(s32 id);
+
+    // Streams
+    struct Stream {
+        Bytes data;
+        u32 pos = 0;
+        std::string file; // save file name when writable
+        bool writable = false, dirty = false;
+    };
+    s32 openStream(const std::string& name, u32 mode);
+    void flush(Stream& s);
+    Stream* stream(s32 h);
+    std::string savePath(const std::string& file) const { return cfg_.saveDir + "/" + file; }
+    bool loadSave(const std::string& file, Bytes& out);
+
+    // Message box
+    struct Dialog {
+        bool active = false, question = false, armed = false;
+        std::vector<Color> under;
+        std::string title, text;
+    };
+    void openDialog(bool wide);
+    void drawDialog();
+    void runDialog();
+
+    struct Map {
+        bool valid = false;
+        u8 flags = 0, format = 0, width = 0, height = 0, speed = 0, frame = 0, passed = 0;
+        s16 xPan = 0, yPan = 0, x = 0, y = 0;
+        u32 cells = 0, tiles = 0;
+    };
+    u32 mapCell(u32 x, u32 y, bool attribute) const;
+    void readMap(u32 header);
+    void drawMap();
+    struct Sprite {
+        u32 addr = 0;
+        s16 x = 0, y = 0;
+    };
+    void drawSprite(int x, int y, u32 addr, bool keyed);
+    void drawSprites();
+    s32 collide(int x, int y, int w, int h, u32 from, u32 to) const;
+    Color color(u32 v) const { return v & 0x80000000 ? fromRgb555(v) : screen_.palette[v & 255]; }
+    void drawText(bool wide);
+    FontRequest font_;
+    FontSource& fontSource() { return cfg_.font ? *cfg_.font : builtinFont(); }
+    void format(u32 out, u32 fmt, u32 args);
+
+    // API: graphics
+    void vClearScreen(); void vFlipScreen(); void vSetForeColor(); void vSetBackColor();
+    void vSetPaletteEntry(); void vGetPaletteEntry(); void vSetPalette(); void vFindRGBIndex();
+    void vSetTransferMode(); void vSetClipWindow(); void vFillRect(); void vDrawLine(); void vPlot(); void vGetPixel();
+    void vDrawFlatPolygon(); void vCopyRect(); void vUpdateMap(); void vUpdateSprite(); void vUpdateSpriteMap();
+    void vSpriteInit(); void vSpriteDispose(); void vSpriteClear(); void vSpriteSet(); void vDrawObject(); void vDrawTile();
+    void vSpriteCollision(); void vSpriteBoxCollision();
+    void vMapInit(); void vMapDispose(); void vMapSetXY(); void vMapGetTile(); void vMapSetTile();
+    void vMapGetAttribute(); void vMapSetAttribute();
+    void vSelectFont(); void vTextOut(); void vTextOutU(); void vTextExtent(); void vTextExtentU(); void vCharExtent();
+    void vSetActiveFont(); void vPrint(); void vFrameTickCount(); void vMsgBox(); void vMsgBoxU();
+
+    // API: system
+    void vNewPtr(); void vDisposePtr(); void vMemFree(); void vGetTickCount(); void vGetTime(); void vGetTimeDate();
+    void vGetTimeDateUTC(); void vGetRandom(); void vSetRandom(); void vGetCaps(); void vSysCtl(); void vTerminateVMGP();
+    void vSetStackSize(); void vCreateTask(); void vDisposeTask(); void vTaskAlive(); void vThisTask(); void vSend();
+    void vReceive(); void vReceiveAny(); void vAbs(); void vLimit(); void htons(); void htonl();
+    void vStrLen(); void vStrCpy(); void vStrCat(); void vStrCmp(); void vStrLenU(); void vStrCpyU(); void vStrToU();
+    void vitoa(); void vutoa(); void vatoi(); void vSprintf(); void vSprintfVa(); void DbgPrintf();
+    void vDecompHdr(); void vDecompress(); void vStreamOpen(); void vStreamRead(); void vStreamWrite(); void vStreamSeek();
+    void vStreamClose(); void vStreamReady(); void vGetButtonData(); void vTestKey(); void vScanKeys();
+    void vGetVMGPInfo(); void vUID(); void returnOne(); void returnZero(); void unsupported3D();
+    void vMul16(); void vDiv16(); void vSinF16(); void vCosF16();
+
+    // API: sound
+    void vPlayResource(); void vBeep(); void vSoundInit(); void vSoundGetHandle(); void vSoundCtrl(); void vSoundCtrlEx();
+    void vSoundDispose(); void vSoundDisposeHandle(); void vMusicFail();
+
+    std::shared_ptr<const Executable> exe_;
+    MachineConfig cfg_;
+    Memory mem_;
+    Cpu cpu_;
+    Screen screen_;
+    std::vector<Color> shown_;
+    Audio audio_;
+    Input input_;
+
+    std::vector<Fn> functions_;
+    std::vector<std::string> functionNames_;
+    std::set<std::string> missing_;
+    int lastCall_ = -1;
+
+    u32 heapStart_ = 0, heapEnd_ = 0, stackTop_ = 0;
+    std::map<u32, u32> used_, free_;
+
+    u32 constructors_ = 0;
+    std::vector<Task> tasks_; // all tasks, including the running one
+    std::vector<s32> ready_;  // ids waiting for their turn
+    s32 current_ = 0, nextTask_ = 1;
+    u32 taskStack_ = 0x4000;
+
+    std::map<s32, Stream> streams_;
+    std::map<std::string, Bytes> memorySaves_;
+    s32 nextStream_ = 1;
+
+    bool ended_ = false, frameDone_ = false;
+    u32 frames_ = 0, clockBase_ = 0;
+    u64 random_ = 0x853C49E6748FEA9BULL;
+
+    u32 fore_ = 0, back_ = 0, transfer_ = 1, printFont_ = 0;
+    bool keyedRgb332_ = false;
+    std::vector<Sprite> sprites_;
+    Map map_;
+    Dialog dialog_;
+};
+
+} // namespace mpx
