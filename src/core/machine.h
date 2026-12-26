@@ -9,6 +9,7 @@
 #include "cpu.h"
 #include "gfx.h"
 #include "gfx3d.h"
+#include "link.h"
 #include "vmgp.h"
 
 namespace mpx {
@@ -46,6 +47,9 @@ struct MachineConfig {
     std::function<u32()> clock;              // milliseconds, monotonic
     std::function<void(const std::string&)> log;
     std::function<void(int)> vibrate;        // milliseconds, 0 = stop
+    // Bluetooth and infrared: waits for another phone, or looks for one.
+    // Without it, games are told that the phone has neither.
+    std::function<std::shared_ptr<Link>(bool accept)> link;
 };
 
 class Machine final : private Cpu::Host {
@@ -129,13 +133,20 @@ private:
         u32 pos = 0;
         std::string file; // save file name when writable
         bool writable = false, dirty = false;
+        u32 mode = 0;
+        bool remote = false;        // leads to another phone
+        std::shared_ptr<Link> link; // null after loading a state: the other phone is gone
     };
     enum StreamMode : u32 {
+        ModeRead = 0x100,
         ModeWrite = 0x200,
         ModeCreate = 0x800,
         ModeTruncate = 0x1000,
         ModeNew = 0x2000,
+        ModeAccept = 0x8000,
         TypeFile = 0,
+        TypeBluetooth = 3,
+        TypeInfrared = 4,
         TypeResource = 7,
     };
     s32 openStream(const std::string& name, u32 mode);
@@ -143,6 +154,14 @@ private:
     Stream* stream(s32 h);
     std::string savePath(const std::string& file) const { return cfg_.saveDir + "/" + file; }
     bool loadSave(const std::string& file, Bytes& out);
+    // A call that stops the game until the other phone does something
+    struct Wait {
+        enum What : u32 { Nothing, Open, Read, Write } what = Nothing;
+        s32 handle = 0;
+        u32 address = 0, size = 0;
+    };
+    void wait(const Wait& w);
+    bool finishWait();
 
     // Message box
     struct Dialog {
@@ -207,7 +226,7 @@ private:
     void vStrLen(); void vStrCpy(); void vStrCat(); void vStrCmp(); void vStrLenU(); void vStrCpyU(); void vStrToU();
     void vitoa(); void vutoa(); void vatoi(); void vSprintf(); void vSprintfVa(); void DbgPrintf();
     void vDecompHdr(); void vDecompress(); void vStreamOpen(); void vStreamRead(); void vStreamWrite(); void vStreamSeek();
-    void vStreamClose(); void vStreamReady(); void vGetButtonData(); void vTestKey(); void vScanKeys();
+    void vStreamClose(); void vStreamReady(); void vStreamMode(); void vGetButtonData(); void vTestKey(); void vScanKeys();
     void vGetVMGPInfo(); void vUID(); void returnOne(); void returnZero();
     void vMul16(); void vDiv16(); void vSinF16(); void vCosF16();
 
@@ -264,6 +283,7 @@ private:
     std::map<s32, Stream> streams_;
     std::map<std::string, Bytes> memorySaves_;
     s32 nextStream_ = 1;
+    Wait wait_;
 
     bool ended_ = false, frameDone_ = false;
     u32 frames_ = 0, clockBase_ = 0;

@@ -281,7 +281,14 @@ static void testDemoGame() {
     CHECK(r.m->frame() == later);
     // Before version 3, states ended without the tracker music: here the number
     // of songs (none) and the next handle.
-    Bytes old(state.begin(), state.end() - 8);
+    // Version 4 added the wait for another phone at the end.
+    Bytes old(state.begin(), state.end() - 16);
+    wr32(&old[4], 3);
+    r.now = then + 7000;
+    r.m->loadState(old);
+    CHECK(r.play(2000));
+    CHECK(r.m->frame() == later);
+    old.resize(old.size() - 8);
     wr32(&old[4], 2);
     r.now = then + 9000;
     r.m->loadState(old);
@@ -329,6 +336,120 @@ static void testSaveFiles() {
 }
 
 // Broken games may fail, but only with an Error.
+namespace {
+struct FakeLink : Link {
+    State now = State::Waiting;
+    std::string in, out;
+    bool full = false, closed = false;
+    State state() override { return now; }
+    size_t available() override { return in.size(); }
+    size_t receive(u8* to, size_t most) override {
+        const size_t n = std::min(most, in.size());
+        std::copy_n(in.begin(), n, to);
+        in.erase(0, n);
+        return n;
+    }
+    bool send(const u8* from, size_t size) override {
+        if (full) return false;
+        out.append(from, from + size);
+        return true;
+    }
+    void close() override { closed = true, now = State::Closed; }
+};
+} // namespace
+
+static void testBluetooth() {
+    // Waits for a partner, says "hi", reads up to 8 bytes twice and leaves.
+    Asm a;
+    const u32 data = a.space(64), hi = a.string("hi");
+    a.address(A::S0, data);
+    a.set(A::P0, 3);
+    a.mov(A::P1, A::S0);
+    a.call("vGetCaps");
+    a.set(A::P0, 0);
+    a.set(A::P1, 0x8403);
+    a.call("vStreamOpen");
+    a.mov(A::S1, A::R0);
+    a.call("vStreamMode", A::S1);
+    a.store(A::R0, A::S0, 4);
+    a.call("vStreamReady", A::S1, 0x300);
+    a.store(A::R0, A::S0, 8);
+    a.address(A::P1, hi);
+    a.mov(A::P0, A::S1);
+    a.set(A::P2, 2);
+    a.call("vStreamWrite");
+    a.store(A::R0, A::S0, 12);
+    for (u32 i = 0; i < 2; i++) {
+        a.mov(A::P0, A::S1);
+        a.op(A::Add, A::P1, A::S0, 32 + i * 8);
+        a.set(A::P2, 8);
+        a.call("vStreamRead");
+        a.store(A::R0, A::S0, 16 + i * 4);
+    }
+    a.call("vStreamReady", A::S1, 0x300);
+    a.store(A::R0, A::S0, 24);
+    a.call("vStreamClose", A::S1);
+    a.call("vStreamReady", A::S1, 0x300);
+    a.store(A::R0, A::S0, 28);
+    a.word(0x46);
+    const auto exe = std::make_shared<Executable>(a.build());
+    const u32 at = Memory::kGuard + ((u32(exe->code.size()) + 0xFFF) & ~0xFFFu) + data;
+
+    auto link = std::make_shared<FakeLink>();
+    bool accepted = false;
+    MachineConfig c;
+    c.link = [&](bool accept) { return accepted = accept, link; };
+    Machine m(exe, c);
+    auto run = [&] { return m.run(1000); };
+    auto word = [&](u32 i) { return m.memory().r32(at + i * 4); };
+    for (int i = 0; i < 3; i++) CHECK(run() == Machine::Stop::Slice);
+    CHECK(accepted);
+    CHECK_EQ(word(0) >> 16, 0x8019u); // files, Bluetooth, infrared, all through OBEX
+    CHECK_EQ(word(1), 0u);            // still waiting
+    link->full = true;
+    link->now = Link::State::Open;
+    run();
+    CHECK_EQ(word(1), 0x8403u);
+    CHECK_EQ(word(2), 0x200u); // may write, nothing to read
+    CHECK_EQ(word(3), 0u);     // no room to write yet
+    link->full = false;
+    for (int i = 0; i < 3; i++) CHECK(run() == Machine::Stop::Slice);
+    CHECK_EQ(link->out, "hi");
+    CHECK_EQ(word(3), 2u);
+    CHECK_EQ(word(4), 0u); // reading waits
+    const Bytes state = m.saveState();
+    link->in = "hello";
+    run();
+    CHECK_EQ(word(4), 5u);
+    CHECK_EQ(m.memory().r8(at + 32 + 4), u32('o'));
+    link->in = "last";
+    link->now = Link::State::Closed; // what was sent before still arrives
+    CHECK(run() == Machine::Stop::Ended);
+    CHECK_EQ(word(5), 4u);
+    CHECK_EQ(word(6), 0x100u); // the end counts as readable
+    CHECK_EQ(word(7), 0u);
+    CHECK(link->closed);
+
+    // A saved state cannot bring the other phone back: it has left.
+    Machine again(exe, c);
+    again.loadState(state);
+    CHECK(again.run(1000) == Machine::Stop::Ended);
+    CHECK_EQ(again.memory().r32(at + 16), 0u);
+    CHECK_EQ(again.memory().r32(at + 24), 0x100u);
+
+    // Nobody came, or the phone has no Bluetooth at all
+    for (int i = 0; i < 2; i++) {
+        link = std::make_shared<FakeLink>();
+        link->close();
+        if (i) c.link = nullptr;
+        Machine alone(exe, c);
+        CHECK(alone.run(1000) == Machine::Stop::Ended);
+        CHECK_EQ(alone.cpu().reg[A::S1], ~0u);
+        CHECK_EQ(alone.memory().r32(at + 16), ~0u);
+        CHECK_EQ(alone.memory().r32(at) >> 16, i ? 1u : 0x8019u);
+    }
+}
+
 static void testDamagedGames() {
     const Bytes demo = buildDemo();
     u32 seed = 12345;
@@ -357,7 +478,7 @@ int main() {
         {"arithmetic", testArithmetic}, {"control flow", testControlFlow}, {"memory and heap", testMemoryAndHeap},
         {"strings", testStrings}, {"end of program", testTasksEndProgram}, {"missing function", testMissingFunction},
         {"loader", testLoader}, {"cipher", testCipher}, {"zip", testZip}, {"png", testPng}, {"audio", testAudio},
-        {"demo game", testDemoGame}, {"save files", testSaveFiles}, {"damaged games", testDamagedGames},
+        {"demo game", testDemoGame}, {"save files", testSaveFiles}, {"bluetooth", testBluetooth}, {"damaged games", testDamagedGames},
     };
     return runTests(tests);
 }

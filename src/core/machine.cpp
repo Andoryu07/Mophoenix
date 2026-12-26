@@ -48,7 +48,11 @@ Machine::Machine(std::shared_ptr<const Executable> exe, MachineConfig config)
     load();
 }
 
-Machine::~Machine() { flushSaves(); }
+Machine::~Machine() {
+    flushSaves();
+    for (auto& s : streams_)
+        if (s.second.link) s.second.link->close();
+}
 
 void Machine::load() {
     auto align = [](u32 v) { return (v + 0xFFF) & ~0xFFFu; };
@@ -166,6 +170,7 @@ Machine::Stop Machine::run(u32 budget) {
         runDialog();
         return Stop::Frame;
     }
+    if (wait_.what != Wait::Nothing && !finishWait()) return Stop::Slice;
     cpu_.run(budget);
     return ended_ ? Stop::Ended : frameDone_ ? Stop::Frame : Stop::Slice;
 }
@@ -262,7 +267,7 @@ void Machine::endTask() {
 
 // ------------------------------------------------------------ save states
 
-static constexpr u32 kStateMagic = 0x3153584D, kStateVersion = 3; // "MXS1"
+static constexpr u32 kStateMagic = 0x3153584D, kStateVersion = 4; // "MXS1"
 
 static u32 checksum(const Bytes& b) {
     u32 h = 2166136261u;
@@ -332,7 +337,11 @@ void Machine::state(Archive& ar) {
 
     u32 count = u32(streams_.size());
     ar.io(count);
-    if (ar.loading()) streams_.clear();
+    if (ar.loading()) {
+        for (auto& s : streams_)
+            if (s.second.link) s.second.link->close();
+        streams_.clear();
+    }
     auto it = streams_.begin();
     for (u32 i = 0; i < count; i++) {
         s32 h = ar.loading() ? 0 : it->first;
@@ -342,6 +351,7 @@ void Machine::state(Archive& ar) {
         ar.io(s.pos);
         ar.str(s.file);
         ar.io(s.writable);
+        if (version >= 4) ar.io(s.mode), ar.io(s.remote);
         s.dirty = false;
         if (!s.file.empty()) s.file = safeFileName(s.file);
         s.pos = std::min(s.pos, u32(s.data.size()));
@@ -375,6 +385,10 @@ void Machine::state(Archive& ar) {
     // Before version 3, tracker music was silent and all songs had handle 1.
     if (version >= 3) audio_.trackerState(ar);
     else audio_.unloadAllTrackers();
+    // Version 4 brought connections to other phones.
+    if (version >= 4) ar.io(wait_);
+    else wait_ = Wait();
+    if (wait_.what > Wait::Write) throw Error("Save state is damaged");
 }
 
 Bytes Machine::saveState() {
