@@ -52,7 +52,7 @@ XInput& xinput() {
 bool g_present[XUSER_MAX_COUNT];
 } // namespace
 
-std::set<int> readGamepads() {
+std::set<int> readGamepads(bool* connected) {
     std::set<int> out;
     if (!xinput().getState) return out;
     static ULONGLONG nextSearch = 0;
@@ -70,6 +70,7 @@ std::set<int> readGamepads() {
         XINPUT_STATE s = {};
         g_present[i] = xinput().getState(i, &s) == ERROR_SUCCESS;
         if (!g_present[i]) continue;
+        *connected = true;
         const XINPUT_GAMEPAD& p = s.Gamepad;
         for (auto& b : buttons)
             if (p.wButtons & b.mask) out.insert(b.code);
