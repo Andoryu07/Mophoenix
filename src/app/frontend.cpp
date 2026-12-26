@@ -220,7 +220,7 @@ void Frontend::drawLibrary(Painter& p, const Box& area) {
         const int cy = area.y + area.h / 2;
         p.icon((area.w - 54) / 2, cy - 50, Icon::Phoenix, t.ink, 2);
         p.centred({area.x, cy + 4, area.w, 14}, "No games yet", t.ink, true);
-        p.centred({area.x, cy + 20, area.w, 12}, "Drop .mpn or .zip files here", t.mid);
+        p.centred({area.x, cy + 20, area.w, 12}, "Drop .mpn, .zip, .sis or .cab files here", t.mid);
         hot(area, [this] { addGames(); });
         return;
     }
@@ -268,7 +268,7 @@ void Frontend::drawLibrary(Painter& p, const Box& area) {
     if (left >= 36 && games.size() < 4) {
         p.icon(area.x + 9, y + 12, Icon::Plus, t.mid);
         int ty = y + 6;
-        for (const std::string& line : Painter::wrap("Drop .mpn or .zip games here to add them", rowWidth - 40)) p.text(area.x + 33, ty, line, t.mid), ty += 11;
+        for (const std::string& line : Painter::wrap("Drop .mpn, .zip, .sis or .cab files here to add games", rowWidth - 40)) p.text(area.x + 33, ty, line, t.mid), ty += 11;
         hot({area.x, y, rowWidth, 36}, [this] { addGames(); });
     }
     p.fill({listWidth, area.y, 1, area.h}, t.ink);
@@ -806,7 +806,7 @@ void Frontend::libraryKey(Nav nav, bool repeat) {
 
 void Frontend::addGames() {
     if (!host_.browse())
-        ask({Icon::Plus, "Add games", "Drag .mpn files, or .zip files with games inside, from your file manager and drop them on this window.", "", "Close", nullptr});
+        ask({Icon::Plus, "Add games", "Drag .mpn files, or .zip, .sis or .cab files with games inside, from your file manager and drop them on this window.", "", "Close", nullptr});
 }
 
 void Frontend::add(const std::vector<std::string>& files, bool start) {

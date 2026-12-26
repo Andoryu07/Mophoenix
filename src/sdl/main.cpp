@@ -338,7 +338,7 @@ int main(int argc, char** argv) {
     for (int i = 1; i < argc; i++) {
         const std::string a = argv[i];
         if (a == "--quit-after" && i + 1 < argc) quitAfter = std::atoi(argv[++i]);
-        else if (a == "--help" || a == "-h") return std::cout << "Usage: mophoenix [GAME.mpn | GAMES.zip]\n", 0;
+        else if (a == "--help" || a == "-h") return std::cout << "Usage: mophoenix [GAME.mpn | FILE.zip | FILE.sis | FILE.cab]\n", 0;
         else file = a;
     }
     try {

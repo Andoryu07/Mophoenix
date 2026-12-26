@@ -291,7 +291,7 @@ bool App::browse() {
     std::vector<wchar_t> b(65536);
     OPENFILENAMEW o = {sizeof o};
     o.hwndOwner = window_;
-    o.lpstrFilter = L"Mophun games (*.mpn, *.zip)\0*.mpn;*.zip\0All files\0*.*\0";
+    o.lpstrFilter = L"Mophun games (*.mpn, *.zip, *.sis, *.cab)\0*.mpn;*.zip;*.sis;*.cab\0All files\0*.*\0";
     o.lpstrFile = b.data();
     o.nMaxFile = DWORD(b.size());
     o.lpstrTitle = L"Add games";
