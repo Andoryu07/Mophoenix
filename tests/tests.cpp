@@ -180,7 +180,7 @@ static void testLoader() {
     CHECK(!e.info.encrypted && !e.info.uses3D);
     Bytes cut(demo.begin(), demo.end() - 200);
     CHECK(fails([&] { Executable x(cut); }));
-    Bytes packed = demo;
+    Bytes packed = cut;
     packed[28] = 1;
     CHECK(fails([&] { Executable x(packed); }));
     CHECK_EQ(guessDevice("Game_[T300].mpn", e.info), 0);

@@ -29,6 +29,7 @@ add_library(mophoenix_core STATIC
     src/core/gfx.cpp
     src/core/gfx3d.cpp
     src/core/machine.cpp
+    src/core/packed.cpp
     src/core/png.cpp
     src/core/tracker.cpp
     src/core/util.cpp

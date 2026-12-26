@@ -66,6 +66,7 @@ bool isVmgp(const Bytes& file);
 // Commercial games ship with an encrypted code section. The game's own key is
 // stored in its META resource, wrapped for the phone manufacturer.
 bool decryptCode(Bytes& code, const Bytes& metaResource);
+bool gameKey(const u8* metaResource, size_t size, u32 key[4]);
 u32 decryptWord(u32 word, const u32 key[4]);
 
 } // namespace mpx

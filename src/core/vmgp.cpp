@@ -3,6 +3,7 @@
 #include <algorithm>
 
 #include "compress.h"
+#include "packed.h"
 
 namespace mpx {
 
@@ -30,15 +31,24 @@ Executable::Executable(Bytes file) {
     u64 poolCount = rd32(f + 32), stringSize = rd32(f + 36);
 
     u64 resOff = kHeaderSize + codeSize + dataSize;
+    if (bssSize > 64u << 20) throw Error("The game file is damaged (impossible memory size).");
+    const bool plain = plausibleTail(file, resOff);
+    const bool packedFlag = ((rd16(f + 8) | rd16(f + 10)) & 0x8000) != 0;
+    UnpackedGame unpacked;
+    if ((packedEnd != 0 || (packedFlag && !plain)) && unpackGame(file, unpacked)) {
+        code = std::move(unpacked.code);
+        data = std::move(unpacked.data);
+        resOff = unpacked.resources;
+        info.encrypted = unpacked.decrypted;
+    } else {
+        if (packedEnd != 0 && !plain)
+            throw Error("This packed game could not be unpacked. It may be damaged, or encrypted with a key that is not known.");
+        if (resOff + resSize + poolCount * 8 + stringSize > file.size()) throw Error("The game file is damaged or incomplete.");
+        code.assign(f + kHeaderSize, f + kHeaderSize + codeSize);
+        data.assign(f + kHeaderSize + codeSize, f + resOff);
+    }
     u64 poolOff = resOff + resSize;
     u64 strOff = poolOff + poolCount * 8;
-    if (packedEnd != 0)
-        throw Error("This game is in the packed format used by Symbian and Pocket PC releases, which is not supported yet.");
-    if (strOff + stringSize > file.size()) throw Error("The game file is damaged or incomplete.");
-    if (bssSize > 64u << 20) throw Error("The game file is damaged (impossible memory size).");
-
-    code.assign(f + kHeaderSize, f + kHeaderSize + codeSize);
-    data.assign(f + kHeaderSize + codeSize, f + resOff);
     strings_.assign(f + strOff, f + strOff + stringSize);
 
     pool.reserve(size_t(poolCount));
@@ -218,8 +228,8 @@ const char* const kModuli[] = {
 };
 } // namespace
 
-bool decryptCode(Bytes& code, const Bytes& meta) {
-    if (meta.size() < 9 + 128) return false;
+bool gameKey(const u8* meta, size_t size, u32 key[4]) {
+    if (size < 9 + 128) return false;
     Big wrapped;
     for (int i = 0; i < kLimbs; i++) wrapped[i] = rd32(&meta[9 + i * 4]);
     for (const char* hex : kModuli) {
@@ -239,12 +249,17 @@ bool decryptCode(Bytes& code, const Bytes& meta) {
         for (int i = 0x26; i < 128; i++)
             if (out[i] != 0 && out[i] != 1 && out[i] != 0xFF) padded = false;
         if (!padded) continue;
-        u32 key[4];
         for (int i = 0; i < 4; i++) key[i] = rd32(out + 0x14 + i * 4);
-        for (size_t i = 0; i + 4 <= code.size(); i += 4) wr32(&code[i], decryptWord(rd32(&code[i]), key));
         return true;
     }
     return false;
+}
+
+bool decryptCode(Bytes& code, const Bytes& meta) {
+    u32 key[4];
+    if (!gameKey(meta.data(), meta.size(), key)) return false;
+    for (size_t i = 0; i + 4 <= code.size(); i += 4) wr32(&code[i], decryptWord(rd32(&code[i]), key));
+    return true;
 }
 
 } // namespace mpx
