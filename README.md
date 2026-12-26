@@ -76,7 +76,7 @@ To try it, use Twin Paddles. Connecting to real phones or over the internet is n
 | Packed Symbian and Pocket PC versions (`.mpn`) | New in 0.5.0. Tried only with games packed for testing so far, not with real releases. Some may be encrypted with a key that is not known |
 | Installers for Symbian (`.sis`) and Pocket PC (`.cab`) | New in 0.6.0. The game is taken out, nothing in the installer is run. Tried only with installers made for testing so far |
 | Installers for Symbian 9 and later, and `.exe` installers | No |
-| Two players over Bluetooth or infrared | New. Between two copies of Mophoenix, see [Playing together](#playing-together). Tried only with our own small game so far, not with real ones |
+| Two players over Bluetooth or infrared | New in 0.7.0. Between two copies of Mophoenix, see [Playing together](#playing-together). Tried only with our own small game so far, not with real ones |
 | Games for more than two over Bluetooth, online features | No |
 
 This is a young project that has been tried with few commercial games so far. Reports are welcome.
