@@ -24,6 +24,12 @@ Session::Session(const Library& library, const Game& game, Options options)
     c.clock = [this] { return clock_.load(); };
     c.vibrate = options_.vibrate;
     c.log = options_.log;
+    c.link = [this](bool waits) {
+        auto made = std::make_shared<Connection>(waits, options_.reach, options_.playerName, game_.title);
+        std::lock_guard<std::mutex> g(shared_);
+        connection_ = made;
+        return made;
+    };
     makeDirs(c.saveDir);
     machine_ = std::make_unique<Machine>(exe, c);
     publish();
@@ -38,6 +44,11 @@ Session::~Session() {
 std::string Session::error() const {
     std::lock_guard<std::mutex> g(shared_);
     return error_;
+}
+
+std::shared_ptr<Connection> Session::connection() const {
+    std::lock_guard<std::mutex> g(shared_);
+    return connection_;
 }
 
 Picture Session::picture() const {
@@ -62,6 +73,10 @@ void Session::setInput(const Input& in) {
 }
 
 void Session::setPaused(bool paused) {
+    if (paused) { // time stands still, so a tap would last until the game goes on
+        std::lock_guard<std::mutex> g(shared_);
+        pressed_ = {};
+    }
     paused_ = paused;
     audio().setPaused(paused);
 }

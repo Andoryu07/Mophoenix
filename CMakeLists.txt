@@ -55,11 +55,15 @@ add_library(mophoenix_app STATIC
     src/app/bindings.cpp
     src/app/frontend.cpp
     src/app/library.cpp
+    src/app/network.cpp
     src/app/painter.cpp
     src/app/session.cpp
     src/app/settings.cpp)
 target_include_directories(mophoenix_app PUBLIC src/app)
 target_link_libraries(mophoenix_app PUBLIC mophoenix_demo Threads::Threads)
+if(WIN32)
+    target_link_libraries(mophoenix_app PUBLIC ws2_32 iphlpapi)
+endif()
 
 configure_file(src/version.h.in ${CMAKE_BINARY_DIR}/generated/version.h)
 
@@ -119,6 +123,9 @@ add_test(NAME packed COMMAND packed_tests)
 add_executable(installer_tests tests/installer_tests.cpp)
 target_link_libraries(installer_tests PRIVATE mophoenix_core)
 add_test(NAME installers COMMAND installer_tests)
+add_executable(network_tests tests/network_tests.cpp)
+target_link_libraries(network_tests PRIVATE mophoenix_app)
+add_test(NAME network COMMAND network_tests)
 add_executable(app_tests tests/app_tests.cpp)
 target_link_libraries(app_tests PRIVATE mophoenix_app)
 add_test(NAME app COMMAND app_tests)
