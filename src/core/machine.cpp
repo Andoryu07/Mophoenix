@@ -262,7 +262,7 @@ void Machine::endTask() {
 
 // ------------------------------------------------------------ save states
 
-static constexpr u32 kStateMagic = 0x3153584D, kStateVersion = 2; // "MXS1"
+static constexpr u32 kStateMagic = 0x3153584D, kStateVersion = 3; // "MXS1"
 
 static u32 checksum(const Bytes& b) {
     u32 h = 2166136261u;
@@ -372,6 +372,9 @@ void Machine::state(Archive& ar) {
     audio_.state(ar);
     // Version 1 had no 3D support.
     if (version >= 2) gl_.state(ar);
+    // Before version 3, tracker music was silent and all songs had handle 1.
+    if (version >= 3) audio_.trackerState(ar);
+    else audio_.unloadAllTrackers();
 }
 
 Bytes Machine::saveState() {

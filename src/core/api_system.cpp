@@ -316,15 +316,6 @@ void Machine::vDecompress() {
 
 // ---------------------------------------------------------------- streams
 
-enum StreamMode : u32 {
-    ModeWrite = 0x200,
-    ModeCreate = 0x800,
-    ModeTruncate = 0x1000,
-    ModeNew = 0x2000,
-    TypeFile = 0,
-    TypeResource = 7,
-};
-
 Machine::Stream* Machine::stream(s32 h) {
     auto it = streams_.find(h);
     return it == streams_.end() ? nullptr : &it->second;

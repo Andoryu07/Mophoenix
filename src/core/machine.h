@@ -130,6 +130,14 @@ private:
         std::string file; // save file name when writable
         bool writable = false, dirty = false;
     };
+    enum StreamMode : u32 {
+        ModeWrite = 0x200,
+        ModeCreate = 0x800,
+        ModeTruncate = 0x1000,
+        ModeNew = 0x2000,
+        TypeFile = 0,
+        TypeResource = 7,
+    };
     s32 openStream(const std::string& name, u32 mode);
     void flush(Stream& s);
     Stream* stream(s32 h);
@@ -224,6 +232,8 @@ private:
     // API: sound
     void vPlayResource(); void vBeep(); void vSoundInit(); void vSoundGetHandle(); void vSoundCtrl(); void vSoundCtrlEx();
     void vSoundDispose(); void vSoundDisposeHandle();
+    void loadMusic(const u8* data, size_t size);
+    void vMusicLoad(); void vMusicGetHandle(); void vMusicCtrl(); void vMusicCtrlEx(); void vMusicDispose(); void vMusicDisposeHandle();
 
     std::shared_ptr<const Executable> exe_;
     MachineConfig cfg_;

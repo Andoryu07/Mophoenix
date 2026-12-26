@@ -58,17 +58,53 @@ void Machine::vSoundDisposeHandle() {
     ret(0);
 }
 
-// Tracker music (the vMusic module) stays silent, but games are told that all
-// is well: some give up when their music cannot be loaded.
+// Tracker music. Games always get a handle, even for a song that cannot be
+// read: some give up when their music does not load.
+void Machine::loadMusic(const u8* data, size_t size) {
+    bool understood = false;
+    ret(u32(audio_.loadTracker(data, size, understood)));
+    if (!understood) log("Unsupported tracker music");
+}
+
+void Machine::vMusicGetHandle() { // the song's size is not given
+    const u32 a = arg(0);
+    const bool valid = a && a < mem_.b.size();
+    loadMusic(valid ? &mem_.b[a] : nullptr, valid ? mem_.b.size() - a : 0);
+}
+
+void Machine::vMusicLoad() {
+    enum { FromStream, FromResource, FromFile };
+    const u32 from = arg(1);
+    s32 h = s32(arg(0));
+    if (from != FromStream) {
+        h = from == FromResource ? openStream("", 0x100 | TypeResource | arg(0) << 16) : from == FromFile ? openStream(cstr(arg(0)), 0x100 | TypeFile) : -1;
+    }
+    if (Stream* s = stream(h)) {
+        loadMusic(s->data.data() + s->pos, s->data.size() - s->pos);
+        if (from != FromStream) streams_.erase(h);
+    } else {
+        loadMusic(nullptr, 0);
+    }
+}
+
+void Machine::vMusicCtrl() { ret(u32(audio_.controlTracker(s32(arg(0)), s32(arg(1)), 0))); }
+void Machine::vMusicCtrlEx() { ret(u32(audio_.controlTracker(s32(arg(0)), s32(arg(1)), s32(arg(2))))); }
+void Machine::vMusicDispose() {
+    audio_.unloadAllTrackers();
+    ret(0);
+}
+void Machine::vMusicDisposeHandle() {
+    audio_.unloadTracker(s32(arg(0)));
+    ret(0);
+}
+
 const std::vector<Machine::Api>& Machine::soundApi() {
 #define API(n) {#n, &Machine::n}
     static const std::vector<Api> list = {
         API(vPlayResource), API(vBeep), API(vSoundInit), API(vSoundGetHandle), {"vSoundLoad", &Machine::vSoundGetHandle},
         API(vSoundCtrl), API(vSoundCtrlEx), API(vSoundDispose), API(vSoundDisposeHandle),
-        {"vMusicInit", &Machine::returnZero}, {"vMusicLoad", &Machine::returnOne},
-        {"vMusicGetHandle", &Machine::returnOne}, {"vMusicCtrl", &Machine::returnZero},
-        {"vMusicCtrlEx", &Machine::returnZero}, {"vMusicDispose", &Machine::returnZero},
-        {"vMusicDisposeHandle", &Machine::returnZero},
+        {"vMusicInit", &Machine::returnZero}, API(vMusicLoad), API(vMusicGetHandle), API(vMusicCtrl), API(vMusicCtrlEx),
+        API(vMusicDispose), {"vMusicClose", &Machine::vMusicDispose}, API(vMusicDisposeHandle),
     };
 #undef API
     return list;

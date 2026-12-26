@@ -279,6 +279,14 @@ static void testDemoGame() {
     r.m->loadState(state);
     CHECK(r.play(2000));
     CHECK(r.m->frame() == later);
+    // Before version 3, states ended without the tracker music: here the number
+    // of songs (none) and the next handle.
+    Bytes old(state.begin(), state.end() - 8);
+    wr32(&old[4], 2);
+    r.now = then + 9000;
+    r.m->loadState(old);
+    CHECK(r.play(2000));
+    CHECK(r.m->frame() == later);
     Bytes half(state.begin(), state.begin() + ptrdiff_t(state.size() / 2));
     CHECK(fails([&] { r.m->loadState(half); }));
     CHECK(r.m->frame() == later); // a damaged state changes nothing
