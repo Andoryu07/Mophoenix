@@ -10,7 +10,7 @@ static constexpr float kPi = 3.14159265f;
 
 // ------------------------------------------------------------- IMA ADPCM
 
-static std::vector<s16> decodeAdpcmOrder(const u8* data, size_t size, bool highFirst, double& roughness) {
+static std::vector<s16> decodeAdpcmOrder(const u8* data, size_t size, bool highFirst, double& roughness, bool rounded = true) {
     static const s16 steps[89] = {
         7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 19, 21, 23, 25, 28, 31, 34, 37, 41, 45, 50, 55, 60, 66, 73, 80, 88, 97,
         107, 118, 130, 143, 157, 173, 190, 209, 230, 253, 279, 307, 337, 371, 408, 449, 494, 544, 598, 658, 724, 796,
@@ -24,7 +24,7 @@ static std::vector<s16> decodeAdpcmOrder(const u8* data, size_t size, bool highF
     roughness = 0;
     for (size_t i = 0; i < size * 2; i++) {
         int n = (data[i / 2] >> ((i & 1) == size_t(highFirst) ? 0 : 4)) & 15;
-        int step = steps[index], diff = step >> 3, last = value;
+        int step = steps[index], diff = rounded ? step >> 3 : 0, last = value;
         if (n & 4) diff += step;
         if (n & 2) diff += step >> 1;
         if (n & 1) diff += step >> 2;
@@ -43,6 +43,11 @@ std::vector<s16> decodeAdpcm(const u8* data, size_t size) {
     std::vector<s16> a = decodeAdpcmOrder(data, size, false, low);
     std::vector<s16> b = decodeAdpcmOrder(data, size, true, high);
     return high < low ? b : a;
+}
+
+std::vector<s16> decodeTrackerAdpcm(const u8* data, size_t size) {
+    double unused = 0;
+    return decodeAdpcmOrder(data, size, false, unused, false);
 }
 
 // ------------------------------------------------------------- MIDI files
@@ -432,6 +437,50 @@ void Audio::runMidi(float* mix, int frames) {
     }
 }
 
+int Audio::loadTracker(const u8* data, size_t size, bool& understood) {
+    TrackerSong song;
+    understood = parseTracker(data, size, song);
+    std::lock_guard<std::mutex> g(lock_);
+    Tracker& t = trackers_[nextTracker_];
+    if (understood) {
+        t.data.assign(data, data + song.size);
+        t.player = std::make_unique<TrackerPlayer>(std::move(song));
+    }
+    return nextTracker_++;
+}
+
+void Audio::unloadTracker(int h) {
+    std::lock_guard<std::mutex> g(lock_);
+    trackers_.erase(h);
+}
+
+void Audio::unloadAllTrackers() {
+    std::lock_guard<std::mutex> g(lock_);
+    trackers_.clear();
+}
+
+int Audio::controlTracker(int h, int cmd, int param) {
+    std::lock_guard<std::mutex> g(lock_);
+    auto it = trackers_.find(h);
+    if (it == trackers_.end()) return -1;
+    Tracker& t = it->second;
+    if (cmd == 5) {
+        if (param == -1) return int(t.volume * 127 + 0.5f);
+        t.volume = clampv(param, 0, 127) / 127.f;
+    }
+    if (!t.player) return 0;
+    switch (cmd) {
+    case 1: // play; goes on when it is already playing
+        if (!t.player->playing()) t.player->rewind();
+        t.player->play();
+        break;
+    case 2: t.player->pause(), t.player->rewind(); break;
+    case 3: t.player->pause(); break;
+    case 4: t.player->play(); break;
+    }
+    return 0;
+}
+
 void Audio::render(s16* out, int frames) {
     std::lock_guard<std::mutex> g(lock_);
     if (paused_) {
@@ -440,6 +489,8 @@ void Audio::render(s16* out, int frames) {
     }
     mix_.assign(size_t(frames) * 2, 0.f);
     runMidi(mix_.data(), frames);
+    for (auto& t : trackers_)
+        if (t.second.player) t.second.player->render(mix_.data(), frames, musicEnabled ? t.second.volume * 0.35f : 0, kSampleRate);
     const bool effects = effectsEnabled;
     for (auto& entry : sounds_) {
         Sound& s = entry.second;
@@ -532,6 +583,30 @@ void Audio::state(Archive& ar) {
         }
         songTick_ = tick;
     }
+}
+
+void Audio::trackerState(Archive& ar) {
+    std::lock_guard<std::mutex> g(lock_);
+    u32 n = u32(trackers_.size());
+    ar.io(n);
+    if (ar.loading()) trackers_.clear();
+    auto it = trackers_.begin();
+    for (u32 i = 0; i < n; i++) {
+        int id = ar.loading() ? 0 : it->first;
+        ar.io(id);
+        Tracker& t = ar.loading() ? trackers_[id] : (it++)->second;
+        ar.vec(t.data);
+        ar.io(t.volume);
+        if (!(t.volume >= 0 && t.volume <= 1)) throw Error("Save state is damaged");
+        if (t.data.empty()) continue;
+        if (ar.loading()) {
+            TrackerSong song;
+            if (!parseTracker(t.data.data(), t.data.size(), song)) throw Error("Save state is damaged");
+            t.player = std::make_unique<TrackerPlayer>(std::move(song));
+        }
+        t.player->state(ar);
+    }
+    ar.io(nextTracker_);
 }
 
 } // namespace mpx

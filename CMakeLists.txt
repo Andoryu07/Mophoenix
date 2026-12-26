@@ -30,6 +30,7 @@ add_library(mophoenix_core STATIC
     src/core/gfx3d.cpp
     src/core/machine.cpp
     src/core/png.cpp
+    src/core/tracker.cpp
     src/core/util.cpp
     src/core/vmgp.cpp)
 target_include_directories(mophoenix_core PUBLIC src/core)

@@ -1,4 +1,5 @@
-// Sound: PCM/ADPCM voices, simple tones and MIDI music, mixed to 16-bit stereo.
+// Sound: PCM/ADPCM voices, simple tones, MIDI and tracker music, mixed to
+// 16-bit stereo.
 #pragma once
 #include <atomic>
 #include <functional>
@@ -6,6 +7,7 @@
 #include <memory>
 #include <mutex>
 
+#include "tracker.h"
 #include "util.h"
 
 namespace mpx {
@@ -26,6 +28,7 @@ struct MidiSong {
 
 bool parseMidi(const Bytes& data, MidiSong& song);
 std::vector<s16> decodeAdpcm(const u8* data, size_t size);
+std::vector<s16> decodeTrackerAdpcm(const u8* data, size_t size); // of samples in tracker songs
 
 // Two-operator FM synthesizer, in the spirit of the sound chips in early
 // 2000s phones.
@@ -84,7 +87,15 @@ public:
     bool playMidi(Bytes data, bool loop);
     void stopMidi();
 
+    // Tracker music. A song starts at `data`, which may go on after it. When
+    // it cannot be read the handle is still valid, but stays silent.
+    int loadTracker(const u8* data, size_t size, bool& understood);
+    void unloadTracker(int handle);
+    void unloadAllTrackers();
+    int controlTracker(int handle, int command, int param);
+
     void state(Archive& ar);
+    void trackerState(Archive& ar);
 
 private:
     struct Sound {
@@ -119,6 +130,14 @@ private:
     double songTick_ = 0;
     u32 songTempo_ = 500000;
     std::vector<float> mix_;
+
+    struct Tracker {
+        Bytes data;
+        std::unique_ptr<TrackerPlayer> player; // none if the song could not be read
+        float volume = 1;
+    };
+    std::map<int, Tracker> trackers_;
+    int nextTracker_ = 1;
 };
 
 } // namespace mpx
