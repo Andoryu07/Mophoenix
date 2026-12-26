@@ -10,6 +10,7 @@
 #include "demo.h"
 #include "library.h"
 #include "pack.h"
+#include "pack_installer.h"
 #include "session.h"
 #include "settings.h"
 
@@ -71,6 +72,30 @@ static void testLibrary() {
     CHECK(lib.find(packedId) && lib.find(packedId)->title == "Star Catcher");
     lib.remove(packedId);
     CHECK_EQ(lib.games().size(), 2u);
+
+    // Games in installers, also in one inside another.
+    const Bytes text = {'h', 'i'}, extra = {1, 2, 3};
+    const Bytes sis = makeSis({{0, "!:\\system\\apps\\x\\x.txt", {text}}, {0, "!:\\Mophun\\From Sis.mpn", {packed}}, {0, "!:\\Mophun\\level.mpc", {extra}}});
+    Bytes inner = demo;
+    inner.push_back(1);
+    const Bytes cab = makeCab({{"0GAME.000", makeCeList({"From Cab.mpn", "x.sis"})}, {"FROMCA~1.001", inner}, {"0000000x.002", sis}});
+    const std::string sisFile = std::string(kHome) + "/a.sis", cabFile = std::string(kHome) + "/b.CAB";
+    writeFile(sisFile, sis.data(), sis.size());
+    writeFile(cabFile, cab.data(), cab.size());
+    const std::string fromSis = lib.add(sisFile);
+    CHECK_EQ(fromSis, packedId);
+    CHECK_EQ(lib.find(fromSis)->file, "From Sis.mpn");
+    CHECK(fileExists(lib.gamesDir() + "/level.mpc"));
+    lib.remove(fromSis);
+    const std::string fromCab = lib.add(cabFile);
+    CHECK_EQ(lib.find(fromCab)->file, "From Cab.mpn");
+    CHECK(lib.find(fromSis) != nullptr); // the one inside
+    lib.remove(fromCab);
+    lib.remove(fromSis);
+    CHECK_EQ(lib.games().size(), 2u);
+    const Bytes empty = makeSis({{0, "!:\\x.txt", {text}}});
+    writeFile(sisFile, empty.data(), empty.size());
+    CHECK(fails([&] { lib.add(sisFile); }));
 
     const std::string junk = std::string(kHome) + "/junk.zip";
     writeFile(junk, demo.data() + 1, 300);

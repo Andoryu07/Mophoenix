@@ -29,8 +29,8 @@ public:
     const Game* find(const std::string& id) const;
     void refresh();
 
-    // Adds a .mpn file, or every game inside a .zip. Returns the id of the
-    // first one. Throws Error when nothing could be added.
+    // Adds a .mpn file, or every game inside a .zip archive or a .sis or .cab
+    // installer. Returns the id of the first one. Throws Error when nothing could be added.
     std::string add(const std::string& path);
     std::string addFile(const std::string& name, const Bytes& data);
     void remove(const std::string& id); // keeps the saves

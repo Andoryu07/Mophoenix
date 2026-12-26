@@ -2,8 +2,10 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <functional>
 
 #include "compress.h"
+#include "installer.h"
 #include "machine.h"
 #include "vmgp.h"
 
@@ -119,26 +121,43 @@ std::string Library::add(const std::string& path) {
         if (readFile(companion, extra)) keep(companion, extra);
         return id;
     }
-    if (data.size() < 4 || std::memcmp(data.data(), "PK", 2) != 0)
-        throw Error(baseName(path) + " is not a mophun game. Choose a .mpn file, or a .zip with one inside.");
+    auto isZip = [](const Bytes& b) { return b.size() >= 4 && std::memcmp(b.data(), "PK", 2) == 0; };
+    if (!isZip(data) && !isSis(data) && !isCab(data))
+        throw Error(baseName(path) + " is not a mophun game. Choose a .mpn file, or a .sis, .cab or .zip with one inside.");
 
+    // Installers may be in an archive, or in another installer.
     std::string first, problem;
-    for (const ZipEntry& e : zipList(data)) {
-        const bool game = hasExtension(e.name, ".mpn");
-        if (!game && !hasExtension(e.name, ".mpc")) continue;
-        try {
-            Bytes b = zipExtract(data, e);
-            if (game) {
-                std::string id = addFile(e.name, b);
-                if (first.empty()) first = id;
-            } else {
-                keep(e.name, b);
-            }
-        } catch (const Error& err) {
-            problem = baseName(e.name) + ": " + err.what();
+    std::function<void(const Bytes&, int)> open;
+    auto take = [&](const std::string& name, const Bytes& b, int depth) {
+        if (isVmgp(b)) {
+            const std::string id = addFile(name, b);
+            if (first.empty()) first = id;
+        } else if (hasExtension(name, ".mpn")) {
+            throw Error("This is not a mophun game.");
+        } else if (hasExtension(name, ".mpc")) {
+            keep(name, b);
+        } else if ((isSis(b) || isCab(b)) && depth < 3) {
+            open(b, depth + 1);
         }
-    }
-    if (first.empty()) throw Error(problem.empty() ? "There is no .mpn game in " + baseName(path) : problem);
+    };
+    auto attempt = [&](const std::string& name, const std::function<void()>& f) {
+        try {
+            f();
+        } catch (const Error& err) {
+            problem = baseName(name) + ": " + err.what();
+        }
+    };
+    open = [&](const Bytes& b, int depth) {
+        if (isZip(b)) {
+            for (const ZipEntry& e : zipList(b))
+                for (const char* ext : {".mpn", ".mpc", ".sis", ".cab"})
+                    if (hasExtension(e.name, ext)) attempt(e.name, [&] { take(e.name, zipExtract(b, e), depth); });
+        } else {
+            for (const InstalledFile& f : isSis(b) ? sisFiles(b) : cabFiles(b)) attempt(f.name, [&] { take(f.name, f.data, depth); });
+        }
+    };
+    open(data, 0);
+    if (first.empty()) throw Error(problem.empty() ? "There is no mophun game in " + baseName(path) : problem);
     return first;
 }
 
