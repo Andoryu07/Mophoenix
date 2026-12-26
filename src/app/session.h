@@ -56,7 +56,8 @@ private:
 
     mutable std::mutex shared_; // guards the fields up to error_
     Picture picture_;
-    Input input_, pressed_;
+    Input input_, pressed_; // now, and recently
+    u32 pressedAt_ = 0;
     std::string error_;
 
     std::atomic<Status> status_{Status::Running};

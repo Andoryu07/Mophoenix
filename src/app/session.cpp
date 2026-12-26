@@ -1,5 +1,6 @@
 #include "session.h"
 
+#include <algorithm>
 #include <chrono>
 
 namespace mpx {
@@ -9,6 +10,7 @@ using std::chrono::duration;
 using std::chrono::milliseconds;
 
 static constexpr int kFastSpeed = 4;
+static constexpr u32 kShortestTap = 80; // milliseconds
 
 Session::Session(const Library& library, const Game& game, Options options)
     : game_(game), stateFile_(library.stateFile(game)), options_(std::move(options)), maxFps_(options_.maxFps) {
@@ -52,7 +54,8 @@ void Session::publish() {
 
 void Session::setInput(const Input& in) {
     std::lock_guard<std::mutex> g(shared_);
-    // Remember short taps until the game had a chance to see them.
+    // Stretch short taps so that games see them even at a low frame rate.
+    if (in.buttons & ~input_.buttons || !std::includes(input_.keys.begin(), input_.keys.end(), in.keys.begin(), in.keys.end())) pressedAt_ = clock_;
     pressed_.buttons |= in.buttons;
     pressed_.keys.insert(in.keys.begin(), in.keys.end());
     input_ = in;
@@ -102,6 +105,7 @@ void Session::loop() {
             std::lock_guard<std::mutex> g(machineLock_);
             {
                 std::lock_guard<std::mutex> s(shared_);
+                if (clock_ - pressedAt_ > kShortestTap) pressed_ = {};
                 Input in = input_;
                 in.buttons |= pressed_.buttons;
                 in.keys.insert(pressed_.keys.begin(), pressed_.keys.end());
@@ -117,11 +121,7 @@ void Session::loop() {
             error_ = e.what();
             status_ = Status::Failed;
         }
-        if (stop == Machine::Stop::Frame) {
-            publish();
-            std::lock_guard<std::mutex> s(shared_);
-            pressed_ = {};
-        }
+        if (stop == Machine::Stop::Frame) publish();
         if (options_.changed && (stop == Machine::Stop::Frame || status_ != Status::Running)) options_.changed();
 
         if (stop == Machine::Stop::Frame) {
