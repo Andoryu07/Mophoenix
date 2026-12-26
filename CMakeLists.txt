@@ -1,0 +1,36 @@
+cmake_minimum_required(VERSION 3.16)
+project(Mophoenix VERSION 0.1.0 LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+    set(CMAKE_BUILD_TYPE Release)
+endif()
+set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
+
+if(MSVC)
+    # Link the runtime statically so the program needs nothing installed.
+    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+    add_compile_options(/W4 /utf-8 /permissive- /wd4244 /wd4267 /wd4100)
+    add_compile_definitions(_CRT_SECURE_NO_WARNINGS NOMINMAX UNICODE _UNICODE)
+else()
+    add_compile_options(-Wall -Wextra -Wno-unused-parameter)
+endif()
+
+add_library(mophoenix_core STATIC
+    src/core/api_graphics.cpp
+    src/core/api_sound.cpp
+    src/core/api_system.cpp
+    src/core/audio.cpp
+    src/core/compress.cpp
+    src/core/cpu.cpp
+    src/core/gfx.cpp
+    src/core/machine.cpp
+    src/core/png.cpp
+    src/core/util.cpp
+    src/core/vmgp.cpp)
+target_include_directories(mophoenix_core PUBLIC src/core)
+
+add_executable(mpnrun tools/mpnrun.cpp)
+target_link_libraries(mpnrun PRIVATE mophoenix_core)
