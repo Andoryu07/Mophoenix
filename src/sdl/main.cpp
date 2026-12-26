@@ -8,6 +8,7 @@
 #include <iostream>
 #include <map>
 
+#include "controls_view.h"
 #include "demo.h"
 #include "library.h"
 #include "png.h"
@@ -25,6 +26,20 @@ std::string dataFolder() {
     return std::string(home ? home : ".") + "/.local/share/mophoenix";
 }
 
+// In the order of actions().
+std::vector<Codes> keyboardDefaults() {
+    std::vector<Codes> d = {{SDLK_UP}, {SDLK_DOWN}, {SDLK_LEFT}, {SDLK_RIGHT}, {SDLK_RETURN, SDLK_SPACE, SDLK_z}, {SDLK_x, SDLK_LCTRL}, {SDLK_c, SDLK_LSHIFT}};
+    for (int i = 0; i < 9; i++) d.push_back({SDLK_1 + i, SDLK_KP_1 + i});
+    d.push_back({SDLK_0, SDLK_KP_0});
+    d.push_back({SDLK_KP_MULTIPLY, SDLK_MINUS});
+    d.push_back({SDLK_KP_DIVIDE, SDLK_EQUALS});
+    return d;
+}
+std::string keyName(int code) {
+    const std::string s = SDL_GetKeyName(SDL_Keycode(code));
+    return s.empty() ? "Key " + std::to_string(code) : s;
+}
+
 class App {
 public:
     App() : library_(dataFolder()), settings_(dataFolder() + "/settings.ini") {}
@@ -37,6 +52,10 @@ private:
     void event(const SDL_Event& e);
     void key(SDL_Keycode k);
     void updateInput();
+    std::set<int> readPads() const;
+    void openControls();
+    void closeControls();
+    bool toCanvas(int x, int y, int& cx, int& cy) const;
     void draw();
     void drawLibrary();
     void show(const std::vector<Color>& pixels, int w, int h);
@@ -57,7 +76,12 @@ private:
     int textureW_ = 0, textureH_ = 0;
     SDL_AudioDeviceID audio_ = 0;
     std::map<SDL_JoystickID, SDL_GameController*> pads_;
-    std::set<SDL_Keycode> down_;
+    std::set<int> down_, held_; // keys and gamepad buttons
+    Bindings keys_{settings_, "key.", keyboardDefaults()}, padKeys_{settings_, "pad.", padDefaults()};
+    ControlsView controls_{keys_, padKeys_, keyName};
+    bool inControls_ = false, wasPaused_ = false;
+    SDL_Rect canvas_ = {}; // where show() put the picture
+    std::vector<std::pair<SDL_Rect, int>> rows_; // games on screen; -1 is the controls button
     int selected_ = 0;
     bool quit_ = false, fullscreen_ = false;
     std::string toast_;
@@ -113,39 +137,78 @@ void App::screenshot() {
     toast(writeFile(file, png.data(), png.size()) ? "Screenshot saved" : "The screenshot could not be saved");
 }
 
-void App::updateInput() {
-    if (!session_) return;
-    static const std::map<SDL_Keycode, u32> buttons = {
-        {SDLK_UP, BtnUp}, {SDLK_DOWN, BtnDown}, {SDLK_LEFT, BtnLeft}, {SDLK_RIGHT, BtnRight}, {SDLK_RETURN, BtnFire},
-        {SDLK_SPACE, BtnFire}, {SDLK_z, BtnFire}, {SDLK_x, BtnFire2}, {SDLK_LCTRL, BtnFire2}, {SDLK_c, BtnSelect}, {SDLK_LSHIFT, BtnSelect}};
-    static const std::map<SDL_Keycode, u32> keys = {
-        {SDLK_KP_0, '0'}, {SDLK_KP_1, '1'}, {SDLK_KP_2, '2'}, {SDLK_KP_3, '3'}, {SDLK_KP_4, '4'}, {SDLK_KP_5, '5'},
-        {SDLK_KP_6, '6'}, {SDLK_KP_7, '7'}, {SDLK_KP_8, '8'}, {SDLK_KP_9, '9'}, {SDLK_KP_MULTIPLY, '*'}, {SDLK_MINUS, '*'},
-        {SDLK_KP_DIVIDE, '#'}, {SDLK_EQUALS, '#'}};
-    Input in;
-    for (SDL_Keycode k : down_) {
-        auto b = buttons.find(k);
-        if (b != buttons.end()) in.buttons |= b->second;
-        auto d = keys.find(k);
-        if (d != keys.end()) in.keys.insert(d->second);
-        if (k >= SDLK_0 && k <= SDLK_9) in.keys.insert(u32(k));
-    }
-    bool fast = down_.count(SDLK_TAB) != 0;
+std::set<int> App::readPads() const {
+    static const std::pair<SDL_GameControllerButton, int> buttons[] = {
+        {SDL_CONTROLLER_BUTTON_DPAD_UP, PadUp}, {SDL_CONTROLLER_BUTTON_DPAD_DOWN, PadDown}, {SDL_CONTROLLER_BUTTON_DPAD_LEFT, PadLeft},
+        {SDL_CONTROLLER_BUTTON_DPAD_RIGHT, PadRight}, {SDL_CONTROLLER_BUTTON_A, PadA}, {SDL_CONTROLLER_BUTTON_B, PadB},
+        {SDL_CONTROLLER_BUTTON_X, PadX}, {SDL_CONTROLLER_BUTTON_Y, PadY}, {SDL_CONTROLLER_BUTTON_LEFTSHOULDER, PadLB},
+        {SDL_CONTROLLER_BUTTON_RIGHTSHOULDER, PadRB}, {SDL_CONTROLLER_BUTTON_BACK, PadBack}, {SDL_CONTROLLER_BUTTON_START, PadStart},
+        {SDL_CONTROLLER_BUTTON_LEFTSTICK, PadLS}, {SDL_CONTROLLER_BUTTON_RIGHTSTICK, PadRS}};
+    std::set<int> out;
     for (auto& p : pads_) {
         SDL_GameController* c = p.second;
-        auto held = [&](SDL_GameControllerButton b) { return SDL_GameControllerGetButton(c, b) != 0; };
-        const int x = SDL_GameControllerGetAxis(c, SDL_CONTROLLER_AXIS_LEFTX), y = SDL_GameControllerGetAxis(c, SDL_CONTROLLER_AXIS_LEFTY);
-        if (held(SDL_CONTROLLER_BUTTON_DPAD_UP) || y < -12000) in.buttons |= BtnUp;
-        if (held(SDL_CONTROLLER_BUTTON_DPAD_DOWN) || y > 12000) in.buttons |= BtnDown;
-        if (held(SDL_CONTROLLER_BUTTON_DPAD_LEFT) || x < -12000) in.buttons |= BtnLeft;
-        if (held(SDL_CONTROLLER_BUTTON_DPAD_RIGHT) || x > 12000) in.buttons |= BtnRight;
-        if (held(SDL_CONTROLLER_BUTTON_A)) in.buttons |= BtnFire;
-        if (held(SDL_CONTROLLER_BUTTON_B)) in.buttons |= BtnFire2;
-        if (held(SDL_CONTROLLER_BUTTON_X)) in.buttons |= BtnSelect;
-        fast |= SDL_GameControllerGetAxis(c, SDL_CONTROLLER_AXIS_TRIGGERRIGHT) > 12000;
+        for (auto& b : buttons)
+            if (SDL_GameControllerGetButton(c, b.first)) out.insert(b.second);
+        auto axis = [&](SDL_GameControllerAxis a, int low, int high) {
+            const int v = SDL_GameControllerGetAxis(c, a);
+            if (v > 12000) out.insert(high);
+            if (v < -12000) out.insert(low);
+        };
+        axis(SDL_CONTROLLER_AXIS_LEFTX, StickLeft, StickRight);
+        axis(SDL_CONTROLLER_AXIS_LEFTY, StickUp, StickDown);
+        axis(SDL_CONTROLLER_AXIS_RIGHTX, Stick2Left, Stick2Right);
+        axis(SDL_CONTROLLER_AXIS_RIGHTY, Stick2Up, Stick2Down);
+        axis(SDL_CONTROLLER_AXIS_TRIGGERLEFT, PadLT, PadLT);
+        axis(SDL_CONTROLLER_AXIS_TRIGGERRIGHT, PadRT, PadRT);
     }
+    return out;
+}
+
+void App::updateInput() {
+    const std::set<int> before = held_;
+    held_ = readPads();
+    auto pressed = [&](int code) { return held_.count(code) && !before.count(code); };
+    if (inControls_) {
+        for (int code : held_)
+            if (!before.count(code)) controls_.press(code, true);
+        return;
+    }
+    if (!session_) {
+        if (pressed(PadUp) || pressed(StickUp)) key(SDLK_UP);
+        if (pressed(PadDown) || pressed(StickDown)) key(SDLK_DOWN);
+        if (pressed(PadA)) key(SDLK_RETURN);
+        return;
+    }
+    if (pressed(PadStart) && padKeys_.owner(PadStart) < 0) session_->setPaused(!session_->paused());
+    if (pressed(PadBack) && padKeys_.owner(PadBack) < 0) return leave();
+    Input in;
+    keys_.apply(down_, in);
+    padKeys_.apply(held_, in);
     session_->setInput(in);
-    session_->setFast(fast);
+    session_->setFast((down_.count(SDLK_TAB) && keys_.owner(SDLK_TAB) < 0) || (held_.count(PadRT) && padKeys_.owner(PadRT) < 0));
+}
+
+void App::openControls() {
+    if (session_) wasPaused_ = session_->paused(), session_->setInput({}), session_->setPaused(true);
+    controls_.open();
+    inControls_ = true;
+    down_.clear();
+}
+
+void App::closeControls() {
+    if (session_) session_->setPaused(wasPaused_);
+    inControls_ = false;
+    down_.clear();
+}
+
+bool App::toCanvas(int x, int y, int& cx, int& cy) const {
+    int ww = 1, wh = 1, rw = 1, rh = 1; // they differ on high resolution displays
+    SDL_GetWindowSize(window_, &ww, &wh);
+    SDL_GetRendererOutputSize(renderer_, &rw, &rh);
+    if (canvas_.w <= 0 || canvas_.h <= 0 || ww <= 0 || wh <= 0) return false;
+    cx = (x * rw / ww - canvas_.x) * textureW_ / canvas_.w;
+    cy = (y * rh / wh - canvas_.y) * textureH_ / canvas_.h;
+    return true;
 }
 
 void App::key(SDL_Keycode k) {
@@ -155,6 +218,14 @@ void App::key(SDL_Keycode k) {
         SDL_SetWindowFullscreen(window_, fullscreen_ ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);
         return;
     }
+    if (inControls_) {
+        const bool reserved = k >= SDLK_F1 && k <= SDLK_F12;
+        if (k == SDLK_ESCAPE) controls_.back();
+        else if (controls_.listening() && reserved) toast("This key has another job. Pick a different one");
+        else if (controls_.press(k, false)) down_.clear(); // light up only on the next press
+        return;
+    }
+    if (k == SDLK_F2) return openControls();
     if (!session_) {
         if (k == SDLK_UP && selected_ > 0) selected_--;
         if (k == SDLK_DOWN && selected_ + 1 < count) selected_++;
@@ -165,7 +236,9 @@ void App::key(SDL_Keycode k) {
     try {
         switch (k) {
         case SDLK_ESCAPE: leave(); break;
-        case SDLK_p: session_->setPaused(!session_->paused()); break;
+        case SDLK_p:
+            if (keys_.owner(k) < 0) session_->setPaused(!session_->paused());
+            break;
         case SDLK_F5: session_->saveState(), toast("State saved"); break;
         case SDLK_F8: session_->loadState(), toast("State loaded"); break;
         case SDLK_F12: screenshot(); break;
@@ -183,7 +256,7 @@ void App::event(const SDL_Event& e) {
     switch (e.type) {
     case SDL_QUIT: quit_ = true; break;
     case SDL_KEYDOWN:
-        if (e.key.repeat && session_) break;
+        if (e.key.repeat && (session_ || inControls_)) break;
         down_.insert(e.key.keysym.sym);
         key(e.key.keysym.sym);
         break;
@@ -193,6 +266,7 @@ void App::event(const SDL_Event& e) {
         break;
     case SDL_DROPFILE:
         leave();
+        inControls_ = false;
         add(e.drop.file, false);
         SDL_free(e.drop.file);
         break;
@@ -203,16 +277,28 @@ void App::event(const SDL_Event& e) {
     case SDL_CONTROLLERDEVICEREMOVED:
         if (pads_.count(e.cdevice.which)) SDL_GameControllerClose(pads_[e.cdevice.which]), pads_.erase(e.cdevice.which);
         break;
-    case SDL_CONTROLLERBUTTONDOWN:
-        if (!session_) {
-            if (e.cbutton.button == SDL_CONTROLLER_BUTTON_DPAD_UP) key(SDLK_UP);
-            if (e.cbutton.button == SDL_CONTROLLER_BUTTON_DPAD_DOWN) key(SDLK_DOWN);
-            if (e.cbutton.button == SDL_CONTROLLER_BUTTON_A) key(SDLK_RETURN);
-        } else {
-            if (e.cbutton.button == SDL_CONTROLLER_BUTTON_BACK) key(SDLK_ESCAPE);
-            if (e.cbutton.button == SDL_CONTROLLER_BUTTON_START) key(SDLK_p);
+    case SDL_MOUSEMOTION: {
+        int x = 0, y = 0;
+        if (inControls_ && toCanvas(e.motion.x, e.motion.y, x, y)) controls_.move(x, y);
+        break;
+    }
+    case SDL_MOUSEBUTTONUP: {
+        int x = 0, y = 0;
+        if (e.button.button != SDL_BUTTON_LEFT || !toCanvas(e.button.x, e.button.y, x, y)) break;
+        if (inControls_) {
+            controls_.click(x, y);
+        } else if (!session_) {
+            const SDL_Point at = {x, y};
+            const auto rows = rows_;
+            for (auto& row : rows)
+                if (SDL_PointInRect(&at, &row.first)) {
+                    if (row.second < 0) openControls();
+                    else selected_ = row.second, key(SDLK_RETURN);
+                    break;
+                }
         }
         break;
+    }
     default: break;
     }
 }
@@ -230,6 +316,7 @@ void App::show(const std::vector<Color>& pixels, int w, int h) {
     if (scale >= 1 && settings_.get("scale", 0) == 0) scale = double(int(scale));
     const int dw = int(w * scale), dh = int(h * scale);
     const SDL_Rect to = {(ww - dw) / 2, (wh - dh) / 2, dw, dh};
+    canvas_ = to;
     SDL_UpdateTexture(texture_, nullptr, pixels.data(), w * 4);
     SDL_RenderCopy(renderer_, texture_, nullptr, &to);
 }
@@ -240,12 +327,17 @@ void App::drawLibrary() {
     s.clear(rgb(20, 22, 29));
     auto text = [&](int x, int y, const std::string& t, const FontRequest& f, Color c) { s.text(x, y, decodeUtf8(t), builtinFont(), f, c); };
     text(10, 8, "Mophoenix", large, rgb(255, 122, 42));
+    rows_.clear();
+    rows_.push_back({SDL_Rect{178, 7, 72, 17}, -1});
+    s.fillRect(178, 7, 249, 23, rgb(42, 47, 61));
+    text(184, 12, "Controls F2", small, rgb(241, 243, 249));
     const auto& games = library_.games();
     const int rows = 13, first = clampv(selected_ - rows / 2, 0, std::max(0, int(games.size()) - rows));
     for (int i = first; i < int(games.size()) && i < first + rows; i++) {
         const int y = 34 + (i - first) * 12;
         const bool active = i == selected_;
         if (active) s.fillRect(6, y - 1, 250, y + 11, rgb(255, 122, 42));
+        rows_.push_back({SDL_Rect{6, y - 1, 245, 12}, i});
         const Game& g = games[size_t(i)];
         text(10, y, g.title + (g.version != g.title ? "  (" + g.version + ")" : ""), small, active ? rgb(20, 12, 4) : rgb(241, 243, 249));
     }
@@ -256,7 +348,15 @@ void App::drawLibrary() {
 void App::draw() {
     SDL_SetRenderDrawColor(renderer_, 0, 0, 0, 255);
     SDL_RenderClear(renderer_);
-    if (session_) {
+    if (inControls_) {
+        Screen s(ControlsView::kWidth, ControlsView::kHeight);
+        const Picture p = session_ ? session_->picture() : Picture();
+        controls_.draw(s, down_, held_, session_ ? &p : nullptr);
+        show(s.pixels, s.width, s.height);
+        const std::string message = controls_.takeMessage();
+        if (!message.empty()) toast(message);
+        if (controls_.done()) closeControls();
+    } else if (session_) {
         const Picture p = session_->picture();
         show(p.pixels, p.width, p.height);
         if (session_->status() == Session::Status::Failed) toast(session_->error() + " (Enter: play again, Esc: library)");
