@@ -298,7 +298,7 @@ void App::paintLibrary() {
     maxScroll_ = std::max(0.f, rows * (kCardHeight + kGap) + kHeader + kMargin - kGap - size_.height);
     scroll_ = clampv(scroll_, 0.f, maxScroll_);
 
-    rt_->PushAxisAlignedClip({0, kHeader, size_.width, size_.height}, D2D1_ANTIALIAS_MODE_ALIASED);
+    rt_->PushAxisAlignedClip({0, kHeader - 2, size_.width, size_.height}, D2D1_ANTIALIAS_MODE_ALIASED);
     for (int i = 0; i < int(games.size()); i++) {
         const Game& g = games[size_t(i)];
         const float x = kMargin + float(i % cols) * (kCard + kGap), y = kHeader + float(i / cols) * (kCardHeight + kGap) - scroll_;
