@@ -2,6 +2,7 @@
 #include "version.h"
 
 1 ICON "mophoenix.ico"
+2 ICON "game.ico" // for .mpn files
 CREATEPROCESS_MANIFEST_RESOURCE_ID RT_MANIFEST "app.manifest"
 
 VS_VERSION_INFO VERSIONINFO

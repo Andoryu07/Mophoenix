@@ -32,6 +32,8 @@ UninstallDisplayIcon={app}\Mophoenix.exe
 UninstallDisplayName=Mophoenix
 VersionInfoVersion={#Version}
 WizardStyle=modern
+WizardImageFile=wizard.bmp,wizard-large.bmp
+WizardSmallImageFile=corner.bmp,corner-large.bmp
 Compression=lzma2/max
 SolidCompression=yes
 ChangesAssociations=yes
@@ -55,7 +57,7 @@ Name: "{autodesktop}\Mophoenix"; Filename: "{app}\Mophoenix.exe"; Tasks: desktop
 Root: HKA; Subkey: "Software\Classes\.mpn\OpenWithProgids"; ValueType: string; ValueName: "Mophoenix.Game"; ValueData: ""; Flags: uninsdeletevalue; Tasks: associate
 Root: HKA; Subkey: "Software\Classes\.mpn"; ValueType: string; ValueData: "Mophoenix.Game"; Flags: uninsdeletevalue; Tasks: associate
 Root: HKA; Subkey: "Software\Classes\Mophoenix.Game"; ValueType: string; ValueData: "mophun game"; Flags: uninsdeletekey; Tasks: associate
-Root: HKA; Subkey: "Software\Classes\Mophoenix.Game\DefaultIcon"; ValueType: string; ValueData: "{app}\Mophoenix.exe,0"; Tasks: associate
+Root: HKA; Subkey: "Software\Classes\Mophoenix.Game\DefaultIcon"; ValueType: string; ValueData: "{app}\Mophoenix.exe,-2"; Tasks: associate
 Root: HKA; Subkey: "Software\Classes\Mophoenix.Game\shell\open\command"; ValueType: string; ValueData: """{app}\Mophoenix.exe"" ""%1"""; Tasks: associate
 
 [Run]
