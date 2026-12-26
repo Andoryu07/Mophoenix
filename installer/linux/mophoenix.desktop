@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Mophoenix
+Comment=Play mophun mobile games
+Exec=mophoenix %f
+Icon=mophoenix
+Categories=Game;Emulator;
+MimeType=application/x-mophun;
