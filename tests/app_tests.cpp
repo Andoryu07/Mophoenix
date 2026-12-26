@@ -9,6 +9,7 @@
 #include "check.h"
 #include "demo.h"
 #include "library.h"
+#include "pack.h"
 #include "session.h"
 #include "settings.h"
 
@@ -61,6 +62,20 @@ static void testLibrary() {
     lib.addFile("../../My_Game_[T300]_\xC4\x8D.mpn", other); // same name, other game
     CHECK_EQ(lib.games().size(), 2u);
     for (auto& game : lib.games()) CHECK(game.path.compare(0, lib.gamesDir().size(), lib.gamesDir()) == 0);
+
+    // A packed game is added like any other.
+    Bytes packed(demo.begin(), demo.begin() + 40);
+    const size_t dataAt = 40 + rd32(&demo[12]), restAt = dataAt + rd32(&demo[16]);
+    append(packed, withSize(withLzHeader(pack(Bytes(demo.begin() + 40, demo.begin() + dataAt), 6, 11))));
+    append(packed, withSize(withLzHeader(pack(Bytes(demo.begin() + dataAt, demo.begin() + restAt), 5, 10))));
+    wr32(&packed[28], u32(packed.size()));
+    append(packed, Bytes(demo.begin() + restAt, demo.end()));
+    const std::string packedFile = std::string(kHome) + "/Packed.mpn";
+    writeFile(packedFile, packed.data(), packed.size());
+    const std::string packedId = lib.add(packedFile);
+    CHECK(lib.find(packedId) && lib.find(packedId)->title == "Star Catcher");
+    lib.remove(packedId);
+    CHECK_EQ(lib.games().size(), 2u);
 
     const std::string junk = std::string(kHome) + "/junk.zip";
     writeFile(junk, demo.data() + 1, 300);
