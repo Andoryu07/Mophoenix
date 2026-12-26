@@ -5,6 +5,7 @@
 #include <iostream>
 
 #include "asm.h"
+#include "check.h"
 #include "compress.h"
 #include "demo.h"
 #include "machine.h"
@@ -12,23 +13,6 @@
 
 using namespace mpx;
 using A = Asm;
-
-static int failures = 0;
-#define CHECK(x) ((x) ? void() : (void)(failures++, std::cerr << __FILE__ << ":" << __LINE__ << ": failed: " #x "\n"))
-#define CHECK_EQ(a, b) checkEq((a), (b), #a " == " #b, __LINE__)
-template <class T, class U> void checkEq(const T& a, const U& b, const char* what, int line) {
-    if (a == T(b)) return;
-    failures++;
-    std::cerr << "tests.cpp:" << line << ": failed: " << what << " (got " << a << ")\n";
-}
-template <class F> bool fails(F f) {
-    try {
-        f();
-    } catch (const Error&) {
-        return true;
-    }
-    return false;
-}
 
 static Bytes fromHex(const std::string& s) {
     Bytes b;
@@ -367,15 +351,5 @@ int main() {
         {"loader", testLoader}, {"cipher", testCipher}, {"zip", testZip}, {"png", testPng}, {"audio", testAudio},
         {"demo game", testDemoGame}, {"save files", testSaveFiles}, {"damaged games", testDamagedGames},
     };
-    for (auto& t : tests) {
-        int before = failures;
-        try {
-            t.second();
-        } catch (const std::exception& e) {
-            failures++;
-            std::cerr << "unexpected error: " << e.what() << "\n";
-        }
-        std::cout << (failures == before ? "ok      " : "FAILED  ") << t.first << std::endl;
-    }
-    return failures != 0;
+    return runTests(tests);
 }
