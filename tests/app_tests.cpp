@@ -6,8 +6,10 @@
 
 #include "asm.h"
 #include "check.h"
+#include "controls_view.h"
 #include "demo.h"
 #include "library.h"
+#include "png.h"
 #include "session.h"
 #include "settings.h"
 
@@ -122,6 +124,79 @@ static void testReleaseWithoutFrames() {
     CHECK(waitFor([&] { return s.status() == Session::Status::Ended; }));
 }
 
+static void testBindings() {
+    const std::string file = kHome + std::string("/keys.ini");
+    std::vector<Codes> defaults(actions().size());
+    defaults[0] = {10, 11};
+    defaults[1] = {20};
+    defaults[7] = {30}; // phone key 1
+    {
+        Settings settings(file);
+        Bindings keys(settings, "key.", defaults), pads(settings, "pad.", padDefaults());
+        Input in;
+        keys.apply({10, 30, 99}, in);
+        CHECK_EQ(in.buttons, u32(BtnUp));
+        CHECK(in.keys == std::set<u32>{'1'});
+        pads.apply({PadA, StickLeft, PadRB}, in);
+        CHECK_EQ(in.buttons, u32(BtnUp | BtnFire | BtnLeft));
+        CHECK_EQ(in.keys.count('#'), 1u);
+        CHECK_EQ(keys.add(1, 10), 0); // moves over
+        CHECK_EQ(keys.add(1, 10), -1);
+        CHECK_EQ(keys.add(4, 50), -1);
+        CHECK_EQ(keys.owner(10), 1);
+        keys.remove(7, 30);
+        pads.add(6, PadY);
+    }
+    Settings settings(file); // everything was kept
+    Bindings keys(settings, "key.", defaults), pads(settings, "pad.", padDefaults());
+    CHECK(keys.codes(0) == Codes{11});
+    CHECK((keys.codes(1) == Codes{20, 10}));
+    CHECK(keys.codes(4) == Codes{50});
+    CHECK(keys.codes(7).empty());
+    CHECK_EQ(pads.owner(PadY), 6);
+    keys.reset();
+    CHECK(keys.codes(0) == defaults[0] && keys.codes(4).empty());
+    CHECK_EQ(pads.owner(PadY), 6); // a set of its own
+}
+
+static void testControlsView() {
+    Settings settings(kHome + std::string("/view.ini"));
+    std::vector<Codes> defaults(actions().size());
+    defaults[4] = {13};
+    Bindings keys(settings, "key.", defaults), pads(settings, "pad.", padDefaults());
+    ControlsView view(keys, pads, [](int code) { return "Key " + std::to_string(code); });
+    Screen s(ControlsView::kWidth, ControlsView::kHeight);
+    auto save = [&](const char* name) { // for a look at it
+        const Bytes png = encodePng(s.pixels.data(), s.width, s.height, 2);
+        writeFile(kHome + std::string("/") + name + ".png", png.data(), png.size());
+    };
+    view.open();
+    view.draw(s, {}, {}, nullptr);
+    save("controls-1");
+    CHECK(!view.press(77, false)); // nothing chosen yet
+    view.click(12 + 77, 36 + 138); // the middle of the phone's joystick
+    CHECK(view.listening());
+    view.draw(s, {}, {}, nullptr);
+    save("controls-2");
+    const std::vector<Color> before = s.pixels;
+    CHECK(view.press(77, false));
+    CHECK(!view.press(78, false)); // takes one at a time
+    CHECK_EQ(keys.owner(77), 4);
+    view.draw(s, {77}, {}, nullptr);
+    save("controls-3");
+    CHECK(s.pixels != before);
+    view.click(12 + 77, 36 + 117); // up
+    CHECK(view.press(PadA, true));
+    CHECK(view.takeMessage().find("Fire") != std::string::npos);
+    CHECK_EQ(pads.owner(PadA), 0);
+    CHECK(!view.done());
+    view.click(12 + 77, 36 + 117);
+    view.back();
+    CHECK(!view.listening() && !view.done());
+    view.back();
+    CHECK(view.done());
+}
+
 static void testCrash() {
     Asm a;
     a.word(0xEE);
@@ -138,7 +213,7 @@ int main() {
     makeDirs(kHome);
     const std::pair<const char*, void (*)()> tests[] = {
         {"settings", testSettings}, {"library", testLibrary}, {"session", testSession},
-        {"release without frames", testReleaseWithoutFrames}, {"crash", testCrash},
+        {"bindings", testBindings}, {"controls view", testControlsView}, {"release without frames", testReleaseWithoutFrames}, {"crash", testCrash},
     };
     return runTests(tests);
 }
