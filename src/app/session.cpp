@@ -1,0 +1,143 @@
+#include "session.h"
+
+#include <chrono>
+
+namespace mpx {
+
+using Clock = std::chrono::steady_clock;
+using std::chrono::duration;
+using std::chrono::milliseconds;
+
+static constexpr int kFastSpeed = 4;
+
+Session::Session(const Library& library, const Game& game, Options options)
+    : game_(game), stateFile_(library.stateFile(game)), options_(std::move(options)), maxFps_(options_.maxFps) {
+    Bytes file;
+    if (!readFile(game.path, file)) throw Error("The game file cannot be read. Was it moved or deleted?");
+    auto exe = std::make_shared<Executable>(std::move(file));
+    MachineConfig c;
+    c.device = clampv(options_.device, 0, int(kDevices.size()) - 1);
+    c.saveDir = library.saveDir(game);
+    c.gameDir = library.gamesDir();
+    c.clock = [this] { return clock_.load(); };
+    c.vibrate = options_.vibrate;
+    c.log = options_.log;
+    makeDirs(c.saveDir);
+    machine_ = std::make_unique<Machine>(exe, c);
+    publish();
+    thread_ = std::thread([this] { loop(); });
+}
+
+Session::~Session() {
+    quit_ = true;
+    thread_.join();
+}
+
+std::string Session::error() const {
+    std::lock_guard<std::mutex> g(shared_);
+    return error_;
+}
+
+Picture Session::picture() const {
+    std::lock_guard<std::mutex> g(shared_);
+    return picture_;
+}
+
+void Session::publish() {
+    std::lock_guard<std::mutex> g(shared_);
+    picture_.width = machine_->screen().width;
+    picture_.height = machine_->screen().height;
+    picture_.pixels = machine_->frame();
+}
+
+void Session::setInput(const Input& in) {
+    std::lock_guard<std::mutex> g(shared_);
+    // Remember short taps until the game had a chance to see them.
+    pressed_.buttons |= in.buttons;
+    pressed_.keys.insert(in.keys.begin(), in.keys.end());
+    input_ = in;
+}
+
+void Session::setPaused(bool paused) {
+    paused_ = paused;
+    audio().setPaused(paused);
+}
+
+void Session::saveState() {
+    std::lock_guard<std::mutex> g(machineLock_);
+    if (status_ != Status::Running) throw Error("The game is not running.");
+    Bytes b = machine_->saveState();
+    if (!writeFile(stateFile_, b.data(), b.size())) throw Error("The state could not be written to disk.");
+}
+
+void Session::loadState() {
+    Bytes b;
+    if (!readFile(stateFile_, b)) throw Error("There is no saved state for this game yet.");
+    std::lock_guard<std::mutex> g(machineLock_);
+    if (status_ == Status::Failed) throw Error("The game has stopped. Start it again first.");
+    machine_->loadState(b);
+    status_ = Status::Running;
+    publish();
+    if (options_.changed) options_.changed();
+}
+
+void Session::loop() {
+    auto last = Clock::now(), lastFrame = last;
+    double emulated = 0;
+    while (!quit_) {
+        const auto now = Clock::now();
+        // After the computer slept, the game should not see hours go by.
+        const double passed = std::min(duration<double, std::milli>(now - last).count(), 100.0);
+        last = now;
+        if (paused_ || status_ != Status::Running) {
+            std::this_thread::sleep_for(milliseconds(10));
+            continue;
+        }
+        const int speed = fast_ ? kFastSpeed : 1;
+        emulated += passed * speed;
+        clock_ = u32(s64(emulated));
+
+        Machine::Stop stop = Machine::Stop::Slice;
+        try {
+            std::lock_guard<std::mutex> g(machineLock_);
+            {
+                std::lock_guard<std::mutex> s(shared_);
+                Input in = input_;
+                in.buttons |= pressed_.buttons;
+                in.keys.insert(pressed_.keys.begin(), pressed_.keys.end());
+                machine_->setInput(in);
+            }
+            stop = machine_->run(100000);
+            if (stop == Machine::Stop::Ended) {
+                machine_->flushSaves();
+                status_ = Status::Ended;
+            }
+        } catch (const std::exception& e) {
+            std::lock_guard<std::mutex> s(shared_);
+            error_ = e.what();
+            status_ = Status::Failed;
+        }
+        if (stop == Machine::Stop::Frame) {
+            publish();
+            std::lock_guard<std::mutex> s(shared_);
+            pressed_ = {};
+        }
+        if (options_.changed && (stop == Machine::Stop::Frame || status_ != Status::Running)) options_.changed();
+
+        if (stop == Machine::Stop::Frame) {
+            const auto interval = duration<double, std::milli>(1000.0 / (maxFps_ * speed));
+            const auto due = lastFrame + std::chrono::duration_cast<Clock::duration>(interval);
+            const auto current = Clock::now();
+            if (due > current) {
+                std::this_thread::sleep_until(due);
+                lastFrame = due;
+            } else {
+                lastFrame = current;
+            }
+        } else {
+            std::this_thread::sleep_for(milliseconds(1));
+        }
+    }
+}
+
+} // namespace mpx
