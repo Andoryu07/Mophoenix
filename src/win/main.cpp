@@ -93,10 +93,10 @@ constexpr u32 Back = 0x14161D, Panel = 0x1E212B, PanelHot = 0x2A2F3D, Line = 0x3
 }
 
 enum Command {
-    CmdNone, CmdAdd, CmdOptions, CmdPlay, CmdContext, CmdLibrary, CmdPause, CmdSave, CmdLoad, CmdRestart, CmdBind, CmdResetKeys,
-    CmdDone,
+    CmdNone, CmdAdd, CmdOptions, CmdPlay, CmdContext, CmdLibrary, CmdPause, CmdSave, CmdLoad, CmdRestart, CmdChoose, CmdUnbindKey,
+    CmdUnbindPad, CmdListen, CmdCancel, CmdResetKeys, CmdControls, CmdDone,
     // Popup menus
-    CmdControls = 100, CmdFullscreen, CmdScreenshot, CmdGamesFolder, CmdShotsFolder, CmdAbout, CmdFast, CmdShowFile, CmdRemove,
+    CmdFullscreen = 100, CmdScreenshot, CmdGamesFolder, CmdShotsFolder, CmdAbout, CmdFast, CmdShowFile, CmdRemove,
     CmdDevice = 200, CmdFps = 300, CmdVolume = 400, CmdScale = 600, CmdMusic = 610,
 };
 
@@ -108,7 +108,7 @@ struct Hot {
 
 class App {
 public:
-    App() : root_(dataFolder()), library_(root_), settings_(root_ + "/settings.ini"), controls_(settings_) {}
+    App() : root_(dataFolder()), library_(root_), settings_(root_ + "/settings.ini") {}
 
     int run(HINSTANCE instance, int show, const std::wstring& file);
 
@@ -133,6 +133,8 @@ private:
     void paintLibrary();
     void paintGame();
     void paintControls();
+    void paintPhone(D2D1_RECT_F area);
+    float chips(const Bindings& b, float x, float y, float right, int command);
     void paintToast();
     ComPtr<ID2D1Bitmap> bitmap(const Picture& p);
     void fill(D2D1_RECT_F r, u32 color, float radius = 0, float alpha = 1);
@@ -152,6 +154,8 @@ private:
     void play(const std::string& id);
     void leaveGame();
     void updateInput();
+    void bind(Bindings& to, int code, const std::wstring& name);
+    std::set<int> pressedActions() const;
     void updateMusic();
     void add(const std::vector<std::string>& files, bool start);
     void browse();
@@ -172,7 +176,7 @@ private:
     std::string root_;
     Library library_;
     Settings settings_;
-    Controls controls_;
+    Bindings keys_{settings_, "key.", keyboardDefaults()}, pads_{settings_, "pad.", padDefaults()};
     std::unique_ptr<Session> session_;
     AudioOut audio_;
     HMIDIOUT midi_ = nullptr;
@@ -191,11 +195,13 @@ private:
     D2D1_POINT_2F mouse_ = {-1, -1};
     float scroll_ = 0, maxScroll_ = 0;
     int selected_ = 0;
-    int binding_ = -1;
+    int chosen_ = -1;        // button picked in the controls screen
+    bool wasPaused_ = false; // before the controls screen opened
+    bool listening_ = false; // waiting for a key for it
     std::wstring toast_;
     ULONGLONG toastUntil_ = 0;
     std::set<int> down_;
-    PadState pad_;
+    std::set<int> pad_;
     std::atomic<bool> pending_{false};
     std::atomic<ULONGLONG> rumbleUntil_{0};
     bool rumbling_ = false, fullscreen_ = false, minimised_ = false;
@@ -324,7 +330,7 @@ void App::paintLibrary() {
             text(wide(g.title).substr(0, 1), frame, big_.Get(), palette::Accent, DWRITE_TEXT_ALIGNMENT_CENTER);
         }
         text(wide(g.title), {x + 12, y + 180, x + kCard - 10, y + 206}, strong_.Get(), palette::Text);
-        text(g.uses3D ? L"3D game: not supported yet" : wide(g.version), {x + 12, y + 204, x + kCard - 10, y + 226}, small_.Get(), palette::Dim);
+        text(wide(g.version), {x + 12, y + 204, x + kCard - 10, y + 226}, small_.Get(), palette::Dim);
         hots_.push_back({visible, CmdPlay, i});
     }
     rt_->PopAxisAlignedClip();
@@ -336,7 +342,8 @@ void App::paintLibrary() {
     }
     text(L"Mophoenix", {kMargin, 0, 400, kHeader}, big_.Get(), palette::Text);
     const float w = button(L"Add game", size_.width - kMargin, 22, CmdAdd, true, true, true);
-    button(L"Options", size_.width - kMargin - w - 10, 22, CmdOptions, false, true, true);
+    const float o = button(L"Options", size_.width - kMargin - w - 10, 22, CmdOptions, false, true, true);
+    button(L"Controls", size_.width - kMargin - w - o - 20, 22, CmdControls, false, true, true);
 
     if (games.size() <= 1) {
         const float top = games.empty() ? kHeader + 60 : kHeader + kCardHeight + 30;
@@ -370,7 +377,8 @@ void App::paintGame() {
         x += button(session_->paused() ? L"Resume" : L"Pause", x, 8, CmdPause, session_->paused(), running) + 8;
         x += button(L"Save", x, 8, CmdSave, false, running) + 8;
         button(L"Load", x, 8, CmdLoad, false, status != Session::Status::Failed && session_->hasState());
-        button(L"Options", size_.width - 12, 8, CmdOptions, false, true, true);
+        const float w = button(L"Options", size_.width - 12, 8, CmdOptions, false, true, true);
+        button(L"Controls", size_.width - 20 - w, 8, CmdControls, false, true, true);
     }
     if (status != Session::Status::Running) {
         const bool failed = status == Session::Status::Failed;
@@ -388,26 +396,114 @@ void App::paintGame() {
     }
 }
 
+// The buttons that the keys held right now stand for.
+std::set<int> App::pressedActions() const {
+    std::set<int> out;
+    for (int k : down_) out.insert(keys_.owner(k));
+    for (int k : pad_) out.insert(pads_.owner(k));
+    return out;
+}
+
+void App::paintPhone(D2D1_RECT_F area) {
+    const D2D1_RECT_F body = fit(area, kPhoneWidth, kPhoneHeight);
+    const float s = (body.right - body.left) / kPhoneWidth;
+    auto place = [&](const Spot& p) {
+        return D2D1_RECT_F{body.left + p.x * s, body.top + p.y * s, body.left + (p.x + p.w) * s, body.top + (p.y + p.h) * s};
+    };
+    fill(body, palette::Line, 26 * s);
+    fill({body.left + 2, body.top + 2, body.right - 2, body.bottom - 2}, palette::Panel, 25 * s);
+    const D2D1_RECT_F screen = place(kPhoneScreen);
+    fill(screen, 0x0C0D12, 6 * s);
+    if (session_) {
+        const Picture p = session_->picture();
+        if (ComPtr<ID2D1Bitmap> b = bitmap(p))
+            rt_->DrawBitmap(b.Get(), fit({screen.left + 4, screen.top + 4, screen.right - 4, screen.bottom - 4}, float(p.width), float(p.height)), 1);
+    } else {
+        text(L"Mophoenix", screen, strong_.Get(), palette::Accent, DWRITE_TEXT_ALIGNMENT_CENTER);
+    }
+
+    const std::set<int> pressed = listening_ ? std::set<int>() : pressedActions();
+    for (int i = 0; i < int(actions().size()); i++) {
+        const Action& a = actions()[size_t(i)];
+        const D2D1_RECT_F r = place(a.spot);
+        const bool chosen = i == chosen_, lit = pressed.count(i) != 0;
+        fill(r, lit ? palette::AccentHot : chosen ? palette::Accent : hot(r) ? 0x46506A : palette::PanelHot, 7 * s);
+        if (chosen && lit) {
+            brush_->SetColor(D2D1::ColorF(palette::Text));
+            rt_->DrawRoundedRectangle({r, 7 * s, 7 * s}, brush_.Get(), 2);
+        }
+        const u32 ink = chosen || lit ? palette::OnAccent : palette::Text;
+        // Number keys also show what works them, if there is room.
+        std::wstring keys;
+        for (int k : keys_.codes(size_t(i))) keys += (keys.empty() ? L"" : L", ") + keyName(k);
+        const bool roomy = a.key && r.right - r.left >= 74;
+        if (roomy) {
+            text(wide(a.face), {r.left + 10, r.top, r.left + 30, r.bottom}, strong_.Get(), ink);
+            text(keys, {r.left + 28, r.top, r.right - 8, r.bottom}, small_.Get(), chosen || lit ? ink : palette::Dim, DWRITE_TEXT_ALIGNMENT_TRAILING);
+        } else {
+            text(wide(a.face), r, r.right - r.left < 40 ? small_.Get() : strong_.Get(), ink, DWRITE_TEXT_ALIGNMENT_CENTER);
+        }
+        hots_.push_back({r, CmdChoose, i});
+    }
+}
+
+// One label per key, each with a cross to take it away. Returns the new y.
+float App::chips(const Bindings& b, float left, float y, float right, int command) {
+    float x = left;
+    for (int code : b.codes(size_t(chosen_))) {
+        const std::wstring name = command == CmdUnbindKey ? keyName(code) : wide(padName(code));
+        const float w = std::min(measure(name, strong_.Get()) + 46, right - left);
+        if (x > left && x + w > right) x = left, y += 38;
+        const D2D1_RECT_F r = {x, y, x + w, y + 32};
+        const bool over = hot(r);
+        fill(r, over ? palette::PanelHot : palette::Panel, 16);
+        text(name, {x + 14, y, x + w - 28, y + 32}, strong_.Get(), palette::Text);
+        text(L"\u2715", {x + w - 28, y, x + w - 8, y + 32}, small_.Get(), over ? palette::AccentHot : palette::Dim, DWRITE_TEXT_ALIGNMENT_CENTER);
+        hots_.push_back({r, command, code});
+        x += w + 8;
+    }
+    if (b.codes(size_t(chosen_)).empty()) text(L"None", {left, y, right, y + 32}, normal_.Get(), palette::Dim);
+    return y + 32;
+}
+
 void App::paintControls() {
     text(L"Controls", {kMargin, 0, 400, kHeader}, big_.Get(), palette::Text);
     const float w = button(L"Done", size_.width - kMargin, 22, CmdDone, true, true, true);
     button(L"Reset all", size_.width - kMargin - w - 10, 22, CmdResetKeys, false, true, true);
-    const size_t count = actions().size(), half = (count + 1) / 2;
-    const float width = (size_.width - 2 * kMargin - kGap) / 2;
-    for (size_t i = 0; i < count; i++) {
-        const float x = kMargin + (i >= half ? width + kGap : 0), y = kHeader + float(i % half) * 38;
-        const D2D1_RECT_F r = {x, y, x + width, y + 33};
-        const bool active = int(i) == binding_;
-        fill(r, active ? palette::Accent : hot(r) ? palette::PanelHot : palette::Panel, 6);
-        text(actions()[i].label, {x + 12, y, x + 120, y + 33}, strong_.Get(), active ? palette::OnAccent : palette::Text);
-        text(active ? L"Press a key\u2026" : controls_.describe(i), {x + 122, y, x + width - 12, y + 33}, normal_.Get(),
-             active ? palette::OnAccent : palette::Dim, DWRITE_TEXT_ALIGNMENT_TRAILING);
-        hots_.push_back({r, CmdBind, int(i)});
+
+    const float height = std::min(size_.height - kHeader - 24, 680.f), width = std::min(height * kPhoneWidth / kPhoneHeight, size_.width * 0.46f);
+    paintPhone({kMargin, kHeader, kMargin + width, kHeader + height});
+
+    const float left = kMargin + width + 32, right = size_.width - kMargin;
+    float y = kHeader;
+    if (chosen_ < 0) {
+        text(L"Pick a button", {left, y, right, y + 36}, big_.Get(), palette::Text);
+        text(L"Click a button on the phone, then press the key or gamepad button that should work it.\n\n"
+             L"To test your setup, press any key: its button lights up.",
+             {left, y + 40, right, y + 170}, normal_.Get(), palette::Dim, DWRITE_TEXT_ALIGNMENT_LEADING, true);
+    } else {
+        text(wide(actions()[size_t(chosen_)].label), {left, y, right, y + 36}, big_.Get(), palette::Text);
+        y += 46;
+        if (listening_) {
+            fill({left, y, right, y + 74}, palette::Accent, 8);
+            text(L"Press a key or gamepad button\u2026", {left + 14, y, right - 14, y + 42}, strong_.Get(), palette::OnAccent);
+            text(L"Esc to cancel", {left + 14, y + 36, right - 14, y + 66}, small_.Get(), palette::OnAccent);
+            hots_.push_back({{left, y, right, y + 74}, CmdCancel, 0});
+            y += 88;
+        } else {
+            button(L"Add a key or button", left, y, CmdListen, true);
+            y += 46;
+        }
+        text(L"Keyboard", {left, y, right, y + 22}, small_.Get(), palette::Dim);
+        y = chips(keys_, left, y + 24, right, CmdUnbindKey) + 14;
+        text(L"Gamepad", {left, y, right, y + 22}, small_.Get(), palette::Dim);
+        y = chips(pads_, left, y + 24, right, CmdUnbindPad);
     }
-    const float y = kHeader + float(half) * 38 + 10;
-    text(L"Click a row, then press the key you want. Gamepads work without setup: stick or D-pad to move, A to fire.\n"
-         L"F5 save state   F8 load state   P pause   Tab fast forward   F11 full screen   F12 screenshot   Esc back",
-         {kMargin, y, size_.width - kMargin, y + 80}, small_.Get(), palette::Dim, DWRITE_TEXT_ALIGNMENT_LEADING, true);
+    const wchar_t* help = L"While playing\nF5 save state, F8 load state, F11 full screen, F12 screenshot, Esc library\n"
+                          L"P pause and Tab fast forward, unless given to a button\n"
+                          L"Gamepad: Start pause, Back library, RT fast forward";
+    if (size_.height - y > 150)
+        text(help, {left, size_.height - 134, right, size_.height - 24}, small_.Get(), palette::Dim, DWRITE_TEXT_ALIGNMENT_LEADING, true);
 }
 
 // --------------------------------------------------------------- behaviour
@@ -469,13 +565,23 @@ void App::updateMusic() {
 
 void App::updateInput() {
     if (!session_) return;
-    Input in = view_ == View::Game ? controls_.input(down_) : Input{};
+    Input in;
+    bool fast = false;
     if (view_ == View::Game) {
-        in.buttons |= pad_.buttons;
-        in.keys.insert(pad_.keys.begin(), pad_.keys.end());
+        keys_.apply(down_, in);
+        pads_.apply(pad_, in);
+        fast = (down_.count(VK_TAB) && keys_.owner(VK_TAB) < 0) || (pad_.count(PadRT) && pads_.owner(PadRT) < 0);
     }
     session_->setInput(in);
-    session_->setFast(view_ == View::Game && ((down_.count(VK_TAB) && !controls_.isBound(VK_TAB)) || pad_.fast));
+    session_->setFast(fast);
+}
+
+void App::bind(Bindings& to, int code, const std::wstring& name) {
+    const int before = to.add(size_t(chosen_), code);
+    if (before >= 0) toast(name + L" was moved here from \u201C" + wide(actions()[size_t(before)].label) + L"\u201D");
+    listening_ = false;
+    down_.clear(); // light up only on the next press
+    redraw();
 }
 
 void App::add(const std::vector<std::string>& files, bool start) {
@@ -689,17 +795,35 @@ void App::run(int command, int param) {
         if (view_ == View::Controls) break;
         controlsFrom_ = view_;
         view_ = View::Controls;
-        binding_ = -1;
-        if (session_) session_->setPaused(true);
+        chosen_ = -1;
+        listening_ = false;
+        down_.clear();
+        if (session_) wasPaused_ = session_->paused(), session_->setPaused(true);
         break;
-    case CmdBind: binding_ = param; break;
+    case CmdChoose:
+        chosen_ = param;
+        listening_ = true;
+        break;
+    case CmdListen: listening_ = chosen_ >= 0; break;
+    case CmdCancel: listening_ = false; break;
+    case CmdUnbindKey:
+    case CmdUnbindPad:
+        if (chosen_ >= 0) (command == CmdUnbindKey ? keys_ : pads_).remove(size_t(chosen_), param);
+        listening_ = false;
+        break;
     case CmdResetKeys:
-        controls_.reset();
-        binding_ = -1;
+        listening_ = false;
+        if (MessageBoxW(window_, L"Put all keys and gamepad buttons back to how they were at first?", L"Mophoenix",
+                        MB_ICONQUESTION | MB_YESNO | MB_DEFBUTTON2) != IDYES)
+            break;
+        keys_.reset();
+        pads_.reset();
         break;
     case CmdDone:
+        listening_ = false;
+        down_.clear();
         view_ = session_ ? controlsFrom_ : View::Library;
-        if (session_) session_->setPaused(false);
+        if (session_) session_->setPaused(wasPaused_);
         break;
     case CmdFullscreen: setFullscreen(!fullscreen_); break;
     case CmdScreenshot: screenshot(); break;
@@ -734,14 +858,11 @@ void App::run(int command, int param) {
 void App::keyDown(int vk, bool repeat) {
     if (view_ == View::Controls) {
         if (repeat) return;
-        if (vk == VK_ESCAPE) {
-            if (binding_ >= 0) binding_ = -1, redraw();
-            else run(CmdDone);
-        } else if (binding_ >= 0 && !(vk >= VK_F1 && vk <= VK_F24) && vk != VK_LWIN && vk != VK_RWIN) {
-            controls_.bind(size_t(binding_), vk);
-            binding_ = -1;
-            redraw();
-        }
+        const bool reserved = (vk >= VK_F1 && vk <= VK_F24) || vk == VK_LWIN || vk == VK_RWIN;
+        if (vk == VK_ESCAPE) run(listening_ ? CmdCancel : CmdDone);
+        else if (listening_ && reserved) toast(L"This key has another job. Pick a different one");
+        else if (listening_) bind(keys_, vk, keyName(vk));
+        else down_.insert(vk), redraw();
         return;
     }
     if (vk == VK_F11 && !repeat) return run(CmdFullscreen);
@@ -780,28 +901,30 @@ void App::keyDown(int vk, bool repeat) {
         return;
     case 'P':
     case VK_PAUSE:
-        if (!controls_.isBound(vk)) run(CmdPause);
+        if (keys_.owner(vk) < 0) run(CmdPause);
         return;
     default: return;
     }
 }
 
 void App::tick() {
-    const PadState now = readGamepads(), before = pad_;
-    pad_ = now;
-    const bool active = GetForegroundWindow() == window_;
-    if (!active) pad_ = {};
-    const u32 pressed = pad_.buttons & ~before.buttons;
-    if (view_ == View::Library && pressed) {
-        if (pressed & BtnLeft) keyDown(VK_LEFT, false);
-        if (pressed & BtnRight) keyDown(VK_RIGHT, false);
-        if (pressed & BtnUp) keyDown(VK_UP, false);
-        if (pressed & BtnDown) keyDown(VK_DOWN, false);
-        if (pressed & BtnFire) keyDown(VK_RETURN, false);
+    const std::set<int> before = pad_;
+    pad_ = GetForegroundWindow() == window_ ? readGamepads() : std::set<int>();
+    auto pressed = [&](int code) { return pad_.count(code) && !before.count(code); };
+    if (view_ == View::Library) {
+        if (pressed(PadLeft) || pressed(StickLeft)) keyDown(VK_LEFT, false);
+        if (pressed(PadRight) || pressed(StickRight)) keyDown(VK_RIGHT, false);
+        if (pressed(PadUp) || pressed(StickUp)) keyDown(VK_UP, false);
+        if (pressed(PadDown) || pressed(StickDown)) keyDown(VK_DOWN, false);
+        if (pressed(PadA)) keyDown(VK_RETURN, false);
     } else if (view_ == View::Game) {
-        if (pad_.menu && !before.menu) run(CmdPause);
-        if (pad_.back && !before.back) run(CmdLibrary);
+        if (pressed(PadStart) && pads_.owner(PadStart) < 0) run(CmdPause);
+        if (pressed(PadBack) && pads_.owner(PadBack) < 0) run(CmdLibrary);
         updateInput();
+    } else if (pad_ != before) {
+        for (int code : pad_)
+            if (listening_ && !before.count(code)) bind(pads_, code, wide(padName(code)));
+        redraw();
     }
     const bool shake = view_ == View::Game && GetTickCount64() < rumbleUntil_;
     if (shake != rumbling_) rumble(rumbling_ = shake);
@@ -857,8 +980,9 @@ LRESULT App::handle(UINT m, WPARAM wp, LPARAM lp) {
             if (hot(h->area)) {
                 if (m == WM_LBUTTONUP) run(h->command, h->param);
                 else if (h->command == CmdPlay) contextMenu(h->param);
-                break;
+                return 0;
             }
+        if (listening_) run(CmdCancel); // clicked beside everything
         return 0;
     }
     case WM_LBUTTONDBLCLK:
@@ -876,6 +1000,7 @@ LRESULT App::handle(UINT m, WPARAM wp, LPARAM lp) {
     case WM_KEYUP:
     case WM_SYSKEYUP:
         if (down_.erase(int(wp))) updateInput();
+        if (view_ == View::Controls) redraw();
         if (m == WM_SYSKEYUP) break;
         return 0;
     case WM_KILLFOCUS:

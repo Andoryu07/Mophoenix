@@ -4,59 +4,18 @@
 
 #include <xinput.h>
 
-#include <algorithm>
-
 namespace mpx {
 
-const std::vector<Action>& actions() {
-    static const std::vector<Action> list = [] {
-        std::vector<Action> a = {
-            {"up", L"Up", BtnUp, 0, {VK_UP}},
-            {"down", L"Down", BtnDown, 0, {VK_DOWN}},
-            {"left", L"Left", BtnLeft, 0, {VK_LEFT}},
-            {"right", L"Right", BtnRight, 0, {VK_RIGHT}},
-            {"fire", L"Fire / OK", BtnFire, 0, {VK_RETURN, VK_SPACE, 'Z'}},
-            {"fire2", L"Second fire", BtnFire2, 0, {'X', VK_CONTROL}},
-            {"select", L"Select / menu", BtnSelect, 0, {'C', VK_SHIFT}},
-        };
-        static const char* ids[] = {"key1", "key2", "key3", "key4", "key5", "key6", "key7", "key8", "key9", "key0"};
-        static const wchar_t* labels[] = {L"1", L"2", L"3", L"4", L"5", L"6", L"7", L"8", L"9", L"0"};
-        for (int i = 0; i < 10; i++) {
-            int digit = (i + 1) % 10;
-            a.push_back({ids[i], labels[i], 0, u32('0' + digit), {'0' + digit, VK_NUMPAD0 + digit}});
-        }
-        a.push_back({"star", L"*", 0, '*', {VK_MULTIPLY, VK_OEM_MINUS}});
-        a.push_back({"hash", L"#", 0, '#', {VK_DIVIDE, VK_OEM_PLUS}});
-        return a;
-    }();
-    return list;
+// In the order of actions().
+std::vector<Codes> keyboardDefaults() {
+    std::vector<Codes> d = {{VK_UP}, {VK_DOWN}, {VK_LEFT}, {VK_RIGHT}, {VK_RETURN, VK_SPACE, 'Z'}, {'X', VK_CONTROL}, {'C', VK_SHIFT}};
+    for (int digit : {1, 2, 3, 4, 5, 6, 7, 8, 9, 0}) d.push_back({'0' + digit, VK_NUMPAD0 + digit});
+    d.push_back({VK_MULTIPLY, VK_OEM_MINUS});
+    d.push_back({VK_DIVIDE, VK_OEM_PLUS});
+    return d;
 }
 
-Controls::Controls(Settings& settings) : settings_(settings) { load(); }
-
-void Controls::load() {
-    keys_.clear();
-    for (const Action& a : actions()) keys_.push_back(settings_.getList(std::string("key.") + a.id, a.defaults));
-}
-
-void Controls::bind(size_t action, int vk) {
-    for (size_t i = 0; i < keys_.size(); i++) {
-        auto& k = keys_[i];
-        auto it = std::find(k.begin(), k.end(), vk);
-        if (it == k.end() || i == action) continue;
-        k.erase(it);
-        settings_.setList(std::string("key.") + actions()[i].id, k);
-    }
-    keys_[action] = {vk};
-    settings_.setList(std::string("key.") + actions()[action].id, keys_[action]);
-}
-
-void Controls::reset() {
-    for (const Action& a : actions()) settings_.erase(std::string("key.") + a.id);
-    load();
-}
-
-static std::wstring keyName(int vk) {
+std::wstring keyName(int vk) {
     UINT scan = MapVirtualKeyW(UINT(vk), MAPVK_VK_TO_VSC_EX);
     LONG l = LONG((scan & 0xFF) << 16);
     switch (vk) { // share scan codes with the number pad
@@ -70,29 +29,6 @@ static std::wstring keyName(int vk) {
     wchar_t name[64] = {};
     if (GetKeyNameTextW(l, name, 64) == 0) swprintf_s(name, L"Key %d", vk);
     return name;
-}
-
-std::wstring Controls::describe(size_t action) const {
-    std::wstring s;
-    for (int vk : keys_[action]) s += (s.empty() ? L"" : L", ") + keyName(vk);
-    return s.empty() ? L"not set" : s;
-}
-
-bool Controls::isBound(int vk) const {
-    for (auto& k : keys_)
-        if (std::find(k.begin(), k.end(), vk) != k.end()) return true;
-    return false;
-}
-
-Input Controls::input(const std::set<int>& down) const {
-    Input in;
-    for (size_t i = 0; i < keys_.size(); i++)
-        for (int vk : keys_[i])
-            if (down.count(vk)) {
-                in.buttons |= actions()[i].button;
-                if (actions()[i].key) in.keys.insert(actions()[i].key);
-            }
-    return in;
 }
 
 // XInput is looked up at run time, as not every Windows has the same version.
@@ -116,32 +52,38 @@ XInput& xinput() {
 bool g_present[XUSER_MAX_COUNT];
 } // namespace
 
-PadState readGamepads() {
-    PadState out;
+std::set<int> readGamepads() {
+    std::set<int> out;
     if (!xinput().getState) return out;
     static ULONGLONG nextSearch = 0;
     const ULONGLONG now = GetTickCount64();
     const bool search = now >= nextSearch; // asking for absent pads is slow
     if (search) nextSearch = now + 2000;
+    static const struct { int mask, code; } buttons[] = {
+        {XINPUT_GAMEPAD_DPAD_UP, PadUp}, {XINPUT_GAMEPAD_DPAD_DOWN, PadDown}, {XINPUT_GAMEPAD_DPAD_LEFT, PadLeft},
+        {XINPUT_GAMEPAD_DPAD_RIGHT, PadRight}, {XINPUT_GAMEPAD_A, PadA}, {XINPUT_GAMEPAD_B, PadB}, {XINPUT_GAMEPAD_X, PadX},
+        {XINPUT_GAMEPAD_Y, PadY}, {XINPUT_GAMEPAD_LEFT_SHOULDER, PadLB}, {XINPUT_GAMEPAD_RIGHT_SHOULDER, PadRB},
+        {XINPUT_GAMEPAD_BACK, PadBack}, {XINPUT_GAMEPAD_START, PadStart}, {XINPUT_GAMEPAD_LEFT_THUMB, PadLS},
+        {XINPUT_GAMEPAD_RIGHT_THUMB, PadRS}};
     for (DWORD i = 0; i < XUSER_MAX_COUNT; i++) {
         if (!g_present[i] && !search) continue;
         XINPUT_STATE s = {};
         g_present[i] = xinput().getState(i, &s) == ERROR_SUCCESS;
         if (!g_present[i]) continue;
         const XINPUT_GAMEPAD& p = s.Gamepad;
+        for (auto& b : buttons)
+            if (p.wButtons & b.mask) out.insert(b.code);
+        if (p.bLeftTrigger > 100) out.insert(PadLT);
+        if (p.bRightTrigger > 100) out.insert(PadRT);
         const int dead = 12000;
-        if ((p.wButtons & XINPUT_GAMEPAD_DPAD_UP) || p.sThumbLY > dead) out.buttons |= BtnUp;
-        if ((p.wButtons & XINPUT_GAMEPAD_DPAD_DOWN) || p.sThumbLY < -dead) out.buttons |= BtnDown;
-        if ((p.wButtons & XINPUT_GAMEPAD_DPAD_LEFT) || p.sThumbLX < -dead) out.buttons |= BtnLeft;
-        if ((p.wButtons & XINPUT_GAMEPAD_DPAD_RIGHT) || p.sThumbLX > dead) out.buttons |= BtnRight;
-        if (p.wButtons & XINPUT_GAMEPAD_A) out.buttons |= BtnFire;
-        if (p.wButtons & XINPUT_GAMEPAD_B) out.buttons |= BtnFire2;
-        if (p.wButtons & XINPUT_GAMEPAD_X) out.buttons |= BtnSelect;
-        if (p.wButtons & XINPUT_GAMEPAD_LEFT_SHOULDER) out.keys.insert('*');
-        if (p.wButtons & XINPUT_GAMEPAD_RIGHT_SHOULDER) out.keys.insert('#');
-        out.back |= (p.wButtons & XINPUT_GAMEPAD_BACK) != 0;
-        out.menu |= (p.wButtons & XINPUT_GAMEPAD_START) != 0;
-        out.fast |= p.bRightTrigger > 100;
+        auto stick = [&](int x, int y, int first) {
+            if (y > dead) out.insert(first);
+            if (y < -dead) out.insert(first + 1);
+            if (x < -dead) out.insert(first + 2);
+            if (x > dead) out.insert(first + 3);
+        };
+        stick(p.sThumbLX, p.sThumbLY, StickUp);
+        stick(p.sThumbRX, p.sThumbRY, Stick2Up);
     }
     return out;
 }

@@ -46,7 +46,7 @@ target_link_libraries(makedemo PRIVATE mophoenix_demo)
 
 # Shared by the Windows and SDL programs.
 find_package(Threads REQUIRED)
-add_library(mophoenix_app STATIC src/app/library.cpp src/app/session.cpp src/app/settings.cpp)
+add_library(mophoenix_app STATIC src/app/bindings.cpp src/app/library.cpp src/app/session.cpp src/app/settings.cpp)
 target_include_directories(mophoenix_app PUBLIC src/app)
 target_link_libraries(mophoenix_app PUBLIC mophoenix_demo Threads::Threads)
 
