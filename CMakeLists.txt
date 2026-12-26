@@ -31,6 +31,7 @@ add_library(mophoenix_core STATIC
     src/core/machine.cpp
     src/core/packed.cpp
     src/core/png.cpp
+    src/core/sis.cpp
     src/core/tracker.cpp
     src/core/util.cpp
     src/core/vmgp.cpp)
