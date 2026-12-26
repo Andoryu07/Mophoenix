@@ -5,15 +5,16 @@
 
 | | |
 | --- | --- |
-| ![The game library](docs/library.png) | ![A game running](docs/play.png) |
+| ![The game library](docs/library.png) | ![A game with the menu open](docs/play.png) |
+| ![Changing the controls](docs/controls.png) | ![The library with a blue backlight](docs/backlight.png) |
 
-mophun was a game platform for phones such as the Sony Ericsson T300, T310 and T610, years before app stores. Mophoenix emulates such a phone: its processor, screen, sound and keys.
+mophun was a game platform for phones such as the Sony Ericsson T300, T310 and T610, years before app stores. Mophoenix emulates such a phone: its processor, screen, sound and keys. The program itself looks like one, too: a monochrome display with softkeys, where only the game you pick is in colour.
 
 ## Getting started on Windows
 
 1. Download `Mophoenix-Setup-….exe` from the [latest release](https://github.com/Andoryu07/Mophoenix/releases/latest) and run it. It needs Windows 10 or 11 and no administrator rights. The setup is not signed, so Windows may warn about an unknown publisher: choose **More info**, then **Run anyway**.
 2. Start Mophoenix. A small free game, Star Catcher, is there to try.
-3. Drop your own `.mpn` files, or `.zip` files with games inside, into the window. Click a game to play.
+3. Drop your own `.mpn` files, or `.zip` files with games inside, into the window. Click a game to pick it, and once more to play.
 
 Mophoenix comes without commercial games. Please use games that you own.
 
@@ -27,12 +28,14 @@ Mophoenix comes without commercial games. Please use games that you own.
 | Select / menu | C or Shift | X |
 | 0–9, *, # | Number keys, number pad, `-` and `=` | shoulder buttons for * and # |
 
-To change them, click **Controls** (or press F2 on Linux). Click a button on the picture of the phone, then press the key or gamepad button that should work it.
+To change them, press F2 or click **Keys**. Click a button on the picture of the phone, then press the key or gamepad button that should work it.
 
-![Changing the controls](docs/controls.png)
+The bar at the bottom always shows which keys do something. In menus, use the arrow keys, the mouse or the number in front of an entry.
 
 | Key | |
 | --- | --- |
+| F3 | Menu: phone model, speed, backlight, volume and more |
+| F2 | Controls |
 | F5 / F8 | Save / load state |
 | P | Pause |
 | Tab (hold) | Fast forward |
@@ -42,8 +45,8 @@ To change them, click **Controls** (or press F2 on Linux). Click a button on the
 
 ## When a game does not look or run right
 
-- **Wrong size or missing graphics:** many games were made for one phone. Try another one under **Options → Phone model**.
-- **Too fast or too slow:** change **Options → Speed limit for this game**.
+- **Wrong size or missing graphics:** many games were made for one phone. Try another one under **Menu → Phone model**.
+- **Too fast or too slow:** change **Menu → Speed limit**.
 - **It stops with a message:** please [open an issue](https://github.com/Andoryu07/Mophoenix/issues) with the name of the game and the message. Do not attach the game.
 
 ## What works
@@ -66,7 +69,7 @@ Games, saves, states and screenshots are in `%APPDATA%\Mophoenix` on Windows and
 
 ## Linux
 
-Install the `.deb`, or unpack the `.tar.gz` and run `bin/mophoenix` inside it (it needs SDL2). The Linux version has a simpler library.
+Install the `.deb`, or unpack the `.tar.gz` and run `bin/mophoenix` inside it (it needs SDL2). It looks and works the same as on Windows.
 
 ## Building
 
@@ -81,9 +84,9 @@ ctest --test-dir build -C Release
 | Folder | |
 | --- | --- |
 | `src/core` | The emulator, without any dependencies |
-| `src/app` | Library, settings and real-time session |
-| `src/win`, `src/sdl` | The programs |
-| `tools` | `mpnrun`, which runs a game without a window; the assembler and the demo game |
+| `src/app` | The interface with its font and icons, the library and the real-time session |
+| `src/win`, `src/sdl` | The windows that show the interface on each system |
+| `tools` | `mpnrun`, which runs a game without a window; the assembler, the demo game and the icons |
 | `tests` | Tests, which need no game files |
 
 ## Credits
