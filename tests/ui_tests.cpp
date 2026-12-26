@@ -9,6 +9,7 @@
 #include "demo.h"
 #include "frontend.h"
 #include "png.h"
+#include "web_server.h" // last: some systems make macros of names like htonl
 
 using namespace mpx;
 
@@ -398,10 +399,115 @@ static void testTogether() {
     one.shot("player-left");
 }
 
+// Asks for a web page again and again, and shows a frame after each.
+static Bytes onlineGame(const std::string& address) {
+    using A = Asm;
+    Asm a;
+    const u32 url = a.string(address), result = a.bytes({16, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0});
+    a.label("again");
+    a.address(A::P0, url);
+    a.set(A::P1, 0x80108);
+    a.call("vStreamOpen");
+    a.mov(A::S0, A::R0);
+    a.mov(A::P0, A::S0);
+    a.set(A::P1, 0), a.set(A::P2, 0);
+    a.address(A::P3, result);
+    a.call("vStreamFrom");
+    a.call("vStreamClose", A::S0);
+    a.call("vFlipScreen", 0u);
+    a.jump("again");
+    return a.build();
+}
+
+static void testOnline() {
+    const std::string page = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok";
+    WebServer server(std::vector<std::string>(5, page));
+    Socket quiet(SOCK_STREAM);
+    const std::string nobody = "http://127.0.0.1:" + std::to_string(bindSomewhere(quiet)) + "/";
+    Fixture t;
+    const std::string game = t.ui->library().addFile("Scores.mpn", onlineGame(server.url("/top")));
+    const std::string lost = t.ui->library().addFile("Lost.mpn", onlineGame(nobody));
+    auto until = [&](const std::function<bool()>& f) { return waitFor([&] { t.ui->tick(); return f(); }); };
+    auto pause = [&](int ms) { waitFor([&] { t.ui->tick(); return false; }, ms); };
+
+    // Asks first. A key pressed by chance does not count, and "no" means no.
+    t.ui->play(game);
+    CHECK(until([&] { return t.ui->dialogOpen(); }));
+    t.shot("online-question");
+    t.key(Nav::Enter);
+    CHECK(t.ui->dialogOpen());
+    pause(800);
+    CHECK_EQ(int(server.calls), 0);
+    t.key(Nav::Esc);
+    CHECK(!t.ui->dialogOpen());
+    pause(300);
+    CHECK(!t.ui->dialogOpen()); // once is enough
+    CHECK_EQ(int(server.calls), 0);
+
+    // Another start, another question
+    t.ui->play(game);
+    CHECK(until([&] { return t.ui->dialogOpen(); }));
+    pause(800);
+    t.key(Nav::Enter);
+    CHECK(until([&] { return server.served >= 3; }));
+    CHECK(!t.ui->dialogOpen());
+    CHECK_EQ(server.request(0).substr(0, 18), "GET /top HTTP/1.1\r");
+    t.ui->leaveGame();
+
+    // Leaving during the question, then a server that is not there
+    t.ui->play(lost);
+    CHECK(until([&] { return t.ui->dialogOpen(); }));
+    t.ui->leaveGame();
+    pause(50);
+    CHECK(!t.ui->dialogOpen());
+    t.ui->play(lost);
+    CHECK(until([&] { return t.ui->dialogOpen(); }));
+    pause(800);
+    t.key(Nav::Enter);
+    pause(900);
+    t.shot("online-connecting");
+    if (t.ui->reaching()) t.key(Nav::Esc); // some systems know at once that nobody is there
+    CHECK(t.ui->session() != nullptr);
+    pause(2500);
+    t.shot("online-nobody");
+    t.ui->leaveGame();
+
+    // Switched off, and the list of servers
+    t.ui->settings().set("online", 0);
+    const size_t calls = server.calls;
+    t.ui->play(game);
+    pause(300);
+    CHECK(!t.ui->dialogOpen());
+    CHECK_EQ(size_t(server.calls), calls);
+    t.ui->leaveGame();
+    t.key(Nav::F3);
+    t.shot("online-menu-1");
+    int row = 0; // of "Online" in the menu
+    for (row = 0; row < 12 && t.host.opened.empty(); row++) {
+        while (t.ui->menuOpen()) t.key(Nav::Esc);
+        t.key(Nav::F3), t.key(Nav::Home);
+        for (int i = 0; i < row; i++) t.key(Nav::Down);
+        t.key(Nav::Right);
+        t.key(Nav::Digit3);
+        if (t.host.opened.find("servers.txt") == std::string::npos) t.host.opened.clear();
+    }
+    CHECK(fileExists(std::string(kHome) + "/servers.txt"));
+    while (t.ui->menuOpen()) t.key(Nav::Esc);
+    const std::string list = "127.0.0.1 = localhost:" + std::to_string(server.port) + "\n";
+    writeFile(std::string(kHome) + "/servers.txt", reinterpret_cast<const u8*>(list.data()), list.size());
+    t.ui->settings().set("online", 1);
+    t.ui->play(lost);
+    CHECK(until([&] { return t.ui->dialogOpen(); }));
+    t.shot("online-replaced");
+    pause(800);
+    t.key(Nav::Enter);
+    CHECK(until([&] { return server.calls > calls; }));
+}
+
 int main(int argc, char** argv) {
     if (argc > 1) g_pictures = argv[1];
     const std::pair<const char*, void (*)()> tests[] = {
-        {"font", testFont}, {"library", testLibrary}, {"menus", testMenus}, {"game", testGame}, {"controls", testControls}, {"sizes", testSizes}, {"together", testTogether},
+        {"font", testFont}, {"library", testLibrary}, {"menus", testMenus}, {"game", testGame}, {"controls", testControls}, {"sizes", testSizes}, {"together", testTogether}, {"online", testOnline},
     };
     return runTests(tests);
 }

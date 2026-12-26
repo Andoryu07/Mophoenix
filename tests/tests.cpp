@@ -450,6 +450,149 @@ static void testBluetooth() {
     }
 }
 
+struct FakeServer : FakeLink {
+    u32 toAddress = 0, toPort = 0;
+    std::string lines;
+    bool asked = false, answered = false;
+    void sender(u32& a, u32& p) override { a = 0x01020304, p = 99; }
+    void aim(u32 a, u32 p) override { toAddress = a, toPort = p; }
+    void setHeaders(const std::string& s) override { lines = s; }
+    void finish() override { asked = true; }
+    bool answer(u32& code, u32& length) override { return answered ? code = 200, length = 5, true : false; }
+    std::string headers() override { return "A: b\r\n"; }
+};
+
+// The examples of the manual: a web request, and datagrams
+static void testOnline() {
+    Asm a;
+    const u32 data = a.space(96), url = a.string("http://foo.com/x"), headers = a.string("X: 1");
+    a.address(A::S0, data);
+    a.set(A::P0, 3);
+    a.mov(A::P1, A::S0);
+    a.call("vGetCaps");
+    a.address(A::P0, url);
+    a.set(A::P1, 0x10308); // POST
+    a.call("vStreamOpen");
+    a.mov(A::S1, A::R0);
+    a.set(A::P0, 12), a.store(A::P0, A::S0, 32);
+    a.set(A::P0, 0), a.store(A::P0, A::S0, 36);
+    a.address(A::P0, headers), a.store(A::P0, A::S0, 40);
+    a.mov(A::P0, A::S1);
+    a.address(A::P1, url);
+    a.set(A::P2, 4);
+    a.op(A::Add, A::P3, A::S0, 32);
+    a.call("vStreamTo");
+    a.store(A::R0, A::S0, 4);
+    a.set(A::P0, 1), a.store(A::P0, A::S0, 36); // now for the result
+    a.mov(A::P0, A::S1);
+    a.set(A::P1, 0), a.set(A::P2, 0);
+    a.op(A::Add, A::P3, A::S0, 32);
+    a.call("vStreamFrom");
+    a.store(A::R0, A::S0, 8);
+    a.set(A::P0, 0), a.store(A::P0, A::S0, 36); // and the headers
+    a.mov(A::P0, A::S1);
+    a.op(A::Add, A::P1, A::S0, 64);
+    a.set(A::P2, 5);
+    a.op(A::Add, A::P3, A::S0, 32);
+    a.call("vStreamFrom");
+    a.store(A::R0, A::S0, 12);
+    a.mov(A::P0, A::S1);
+    a.op(A::Add, A::P1, A::S0, 72);
+    a.set(A::P2, 8);
+    a.call("vStreamRead");
+    a.store(A::R0, A::S0, 16);
+    a.call("vStreamClose", A::S1);
+
+    a.set(A::P0, 0);
+    a.set(A::P1, 0x04D28302); // UDP at port 1234, from anybody
+    a.call("vStreamOpen");
+    a.mov(A::S1, A::R0);
+    a.mov(A::P0, A::S1);
+    a.op(A::Add, A::P1, A::S0, 80);
+    a.set(A::P2, 8);
+    a.op(A::Add, A::P3, A::S0, 48);
+    a.call("vStreamFrom");
+    a.store(A::R0, A::S0, 20);
+    a.mov(A::P0, A::S1);
+    a.address(A::P1, url);
+    a.set(A::P2, 3);
+    a.op(A::Add, A::P3, A::S0, 48);
+    a.call("vStreamTo");
+    a.store(A::R0, A::S0, 24);
+    a.word(0x46);
+    const auto exe = std::make_shared<Executable>(a.build());
+    const u32 at = Memory::kGuard + ((u32(exe->code.size()) + 0xFFF) & ~0xFFFu) + data;
+
+    std::vector<OnlineRequest> requests;
+    std::vector<std::shared_ptr<FakeServer>> servers = {std::make_shared<FakeServer>(), std::make_shared<FakeServer>()};
+    MachineConfig c;
+    c.online = [&](const OnlineRequest& r) { return requests.push_back(r), servers.at(requests.size() - 1); };
+    Machine m(exe, c);
+    auto run = [&] { return m.run(2000); };
+    auto word = [&](u32 i) { return m.memory().r32(at + i * 4); };
+    run();
+    CHECK_EQ(word(0) >> 16, 0x87u); // files, TCP, UDP and the web
+    CHECK_EQ(requests.size(), 1u);
+    CHECK(requests[0].kind == OnlineRequest::Web && requests[0].method == OnlineRequest::Post && !requests[0].noData);
+    CHECK_EQ(requests[0].name, "http://foo.com/x");
+    FakeServer& web = *servers[0];
+    web.now = Link::State::Open;
+    run();
+    CHECK_EQ(web.lines, "X: 1");
+    CHECK_EQ(web.out, "http");
+    CHECK_EQ(word(1), 4u);
+    CHECK(web.asked);
+    CHECK_EQ(word(2), 0u);
+    CHECK_EQ(word(10), at - data + headers); // not there yet: still the old structure
+    web.answered = true;
+    web.in = "hello";
+    run();
+    CHECK_EQ(word(2), 0u);
+    CHECK_EQ(word(10), 200u);
+    CHECK_EQ(word(11), 5u);
+    CHECK_EQ(word(3), 4u);
+    CHECK_EQ(word(16), rd32(reinterpret_cast<const u8*>("A: b")));
+    CHECK_EQ(word(17), 0u);
+    CHECK_EQ(word(4), 5u);
+    CHECK(web.closed);
+
+    CHECK_EQ(requests.size(), 2u);
+    CHECK(requests[1].kind == OnlineRequest::Udp && requests[1].waits);
+    CHECK_EQ(int(requests[1].port), 1234);
+    CHECK_EQ(requests[1].name, "");
+    servers[1]->now = Link::State::Open;
+    run();
+    servers[1]->in = "abc";
+    CHECK(run() == Machine::Stop::Ended);
+    CHECK_EQ(word(5), 3u);
+    CHECK_EQ(word(13), 0x01020304u);
+    CHECK_EQ(word(14), 99u);
+    CHECK_EQ(servers[1]->toAddress, 0x01020304u); // the answer goes back
+    CHECK_EQ(servers[1]->toPort, 99u);
+    CHECK_EQ(word(6), 3u);
+
+    // Without a network: every call fails, and the game goes on
+    c.online = nullptr;
+    Machine alone(exe, c);
+    CHECK(alone.run(2000) == Machine::Stop::Ended);
+    CHECK_EQ(alone.memory().r32(at) >> 16, 1u);
+    for (u32 i : {1u, 2u, 3u, 4u, 5u, 6u}) CHECK_EQ(alone.memory().r32(at + i * 4), ~0u);
+
+    // A state saved while the game waits, loaded when the server is gone
+    requests.clear();
+    servers = {std::make_shared<FakeServer>(), std::make_shared<FakeServer>()};
+    servers[0]->now = Link::State::Open;
+    c.online = [&](const OnlineRequest& r) { return requests.push_back(r), servers.at(requests.size() - 1); };
+    Machine first(exe, c);
+    first.run(2000);
+    const Bytes state = first.saveState();
+    c.online = nullptr;
+    Machine second(exe, c);
+    second.loadState(state);
+    CHECK(second.run(2000) == Machine::Stop::Ended);
+    CHECK_EQ(second.memory().r32(at + 8), ~0u);
+}
+
 // Settings and flags are at the end of a state. Whatever is written over them,
 // loading either refuses it or leaves something that can go on.
 static void testDamagedStates() {
@@ -514,7 +657,7 @@ int main() {
         {"arithmetic", testArithmetic}, {"control flow", testControlFlow}, {"memory and heap", testMemoryAndHeap},
         {"strings", testStrings}, {"end of program", testTasksEndProgram}, {"missing function", testMissingFunction},
         {"loader", testLoader}, {"cipher", testCipher}, {"zip", testZip}, {"png", testPng}, {"audio", testAudio},
-        {"demo game", testDemoGame}, {"save files", testSaveFiles}, {"bluetooth", testBluetooth}, {"damaged states", testDamagedStates}, {"damaged games", testDamagedGames},
+        {"demo game", testDemoGame}, {"save files", testSaveFiles}, {"bluetooth", testBluetooth}, {"online", testOnline}, {"damaged states", testDamagedStates}, {"damaged games", testDamagedGames},
     };
     return runTests(tests);
 }
