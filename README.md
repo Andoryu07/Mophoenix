@@ -14,7 +14,7 @@ mophun was a game platform for phones such as the Sony Ericsson T300, T310 and T
 
 1. Download `Mophoenix-Setup-….exe` from the [latest release](https://github.com/Andoryu07/Mophoenix/releases/latest) and run it. It needs Windows 10 or 11 and no administrator rights. The setup is not signed, so Windows may warn about an unknown publisher: choose **More info**, then **Run anyway**.
 2. Start Mophoenix. A small free game, Star Catcher, is there to try.
-3. Drop your own `.mpn` files, or `.zip` files with games inside, into the window. Click a game to pick it, and once more to play.
+3. Drop your own `.mpn` files into the window. Archives (`.zip`) and phone installers (`.sis`, `.cab`) with games inside work too. Click a game to pick it, and once more to play.
 
 Mophoenix comes without commercial games. Please use games that you own.
 
@@ -59,6 +59,8 @@ The bar at the bottom always shows which keys do something. In menus, use the ar
 | Saves and save states | Yes |
 | 3D games | New in 0.2.0. Tried only with a test scene so far, not with real games |
 | Packed Symbian and Pocket PC versions (`.mpn`) | New in 0.5.0. Tried only with games packed for testing so far, not with real releases. Some may be encrypted with a key that is not known |
+| Installers for Symbian (`.sis`) and Pocket PC (`.cab`) | New. The game is taken out, nothing in the installer is run. Tried only with installers made for testing so far |
+| Installers for Symbian 9 and later, and `.exe` installers | No |
 | Bluetooth, online features | No |
 
 This is a young project that has been tried with few commercial games so far. Reports are welcome.
