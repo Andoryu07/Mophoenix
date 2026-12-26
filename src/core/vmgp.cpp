@@ -11,13 +11,11 @@ static constexpr u32 kHeaderSize = 40;
 bool isVmgp(const Bytes& f) { return f.size() >= kHeaderSize && std::memcmp(f.data(), "VMGP", 4) == 0; }
 
 static bool looksEncrypted(const Bytes& code) {
-    // PIP2 code is full of small numbers; ciphertext uses nearly every byte value.
-    size_t n = std::min<size_t>(code.size(), 4096);
-    bool seen[256] = {};
-    int distinct = 0;
-    for (size_t i = 0; i < n; i++)
-        if (!seen[code[i]]) seen[code[i]] = true, distinct++;
-    return n >= 1024 ? distinct > 190 : false;
+    // Opcodes end at 0x66, so most words of real code start with a small byte.
+    // In ciphertext only about 40% do.
+    size_t words = std::min<size_t>(code.size() / 4, 4096), small = 0;
+    for (size_t i = 0; i < words; i++) small += code[i * 4] <= 0x66;
+    return words >= 64 && small * 100 < words * 55;
 }
 
 Executable::Executable(Bytes file) {
@@ -69,7 +67,7 @@ Executable::Executable(Bytes file) {
 
     if (looksEncrypted(code)) {
         info.encrypted = true;
-        if (!meta || !decryptCode(code, *meta))
+        if (!meta || !decryptCode(code, *meta) || looksEncrypted(code))
             throw Error("This game is encrypted with a key that is not known. Only unencrypted games and Sony Ericsson releases can be opened.");
     }
     if (meta) readMeta(*meta);
