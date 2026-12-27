@@ -30,6 +30,8 @@ Mophoenix comes without commercial games. Please use games that you own.
 
 To change them, press F2 or click **Keys**. Click a button on the picture of the phone, then press the key or gamepad button that should work it.
 
+Some phones had a touch screen and a pen: the Sony Ericsson P800 and P900 and the Motorola A920 and A925. With one of these picked under **Menu → Phone model**, the mouse is the pen.
+
 The bar at the bottom always shows which keys do something. In menus, use the arrow keys, the mouse or the number in front of an entry.
 
 | Key | |
@@ -82,6 +84,7 @@ Some games fetch or send high scores, or play against others through a server. M
 | Encrypted games for Sony Ericsson phones | Yes |
 | Sound effects, tones, MIDI and tracker music | Yes |
 | Saves and save states | Yes |
+| Touch screens | New. The mouse is the pen. Tried only with a test program so far |
 | 3D games | New in 0.2.0. Tried only with a test scene so far, not with real games |
 | Packed Symbian and Pocket PC versions (`.mpn`) | New in 0.5.0. Tried only with games packed for testing so far, not with real releases. Some may be encrypted with a key that is not known |
 | Installers for Symbian (`.sis`) and Pocket PC (`.cab`) | New in 0.6.0. The game is taken out, nothing in the installer is run. Tried only with installers made for testing so far |
@@ -93,9 +96,13 @@ Some games fetch or send high scores, or play against others through a server. M
 
 This is a young project that has been tried with few commercial games so far. Reports are welcome.
 
+## When a game does not work
+
+Choose **Menu → Report a problem** while the game runs or after it has stopped. Mophoenix saves a text with details about the game and what went wrong, and the current picture. Then drop both files into a [new issue](https://github.com/Andoryu07/Mophoenix/issues/new). Nothing is sent by itself. Please do not attach the game.
+
 ## Where your files are
 
-Games, saves, states and screenshots are in `%APPDATA%\Mophoenix` on Windows and `~/.local/share/mophoenix` on Linux. Uninstalling keeps them. The portable version keeps everything in its own `data` folder.
+Games, saves, states, screenshots and reports are in `%APPDATA%\Mophoenix` on Windows and `~/.local/share/mophoenix` on Linux. Uninstalling keeps them. The portable version keeps everything in its own `data` folder.
 
 ## Linux
 
@@ -116,8 +123,10 @@ ctest --test-dir build -C Release
 | `src/core` | The emulator, without any dependencies |
 | `src/app` | The interface with its font and icons, the library, the real-time session and the connection between players |
 | `src/win`, `src/sdl` | The windows that show the interface on each system |
-| `tools` | `mpnrun`, which runs a game without a window; the assembler, the free games and the icons |
+| `tools` | `mpnrun`, which runs a game without a window; `mpncheck`, see below; the assembler, the free games and the icons |
 | `tests` | Tests, which need no game files |
+
+`mpncheck FOLDER --out REPORT` plays every game in a folder by itself for a minute of the game's time, which usually takes a few seconds, and writes a page with pictures that lists crashes, empty screens and missing functions. It only reads your files, and the page stays on your computer.
 
 ## Credits
 
