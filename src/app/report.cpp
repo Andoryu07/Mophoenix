@@ -95,6 +95,7 @@ Check checkGame(const Library& library, const Game& game, const CheckOptions& op
     cfg.log = [&](const std::string& s) { remark(Check::Unsure, s); };
     cfg.link = [&](bool, Link*) { return c.together = true, std::make_shared<Nobody>(); };
     cfg.online = [&](const OnlineRequest&) { return c.online = true, std::make_shared<Nobody>(); };
+    cfg.texts = [&](const std::string&, const std::string&, bool) { return c.texts = true, std::make_shared<Nobody>(); };
     const DeviceProfile& phone = kDevices[size_t(cfg.device)];
     c.phone = phone.name;
 
@@ -197,7 +198,7 @@ bool writeChecks(const std::string& folder, std::vector<Check> checks, const std
         if (c.frames) {
             char b[80];
             std::snprintf(b, sizeof b, " &middot; %u pictures in %u s &middot; %.0f times as fast as needed", c.frames, c.played / 1000, c.speed);
-            page += std::string(b) + (c.sound ? "" : " &middot; no sound") + (c.together ? " &middot; tried to play together" : "") + (c.online ? " &middot; tried to go online" : "");
+            page += std::string(b) + (c.sound ? "" : " &middot; no sound") + (c.together ? " &middot; tried to play together" : "") + (c.online ? " &middot; tried to go online" : "") + (c.texts ? " &middot; tried to use text messages" : "");
         }
         page += "</p>\n";
         if (!c.remarks.empty()) {

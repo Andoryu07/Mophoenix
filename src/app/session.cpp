@@ -50,6 +50,7 @@ Session::Session(const Library& library, const Game& game, Options options)
             online_.push_back(made);
             return made;
         };
+    c.texts = [this](const std::string& number, const std::string& mark, bool reads) { return texts_.open(number, mark, reads); };
     makeDirs(c.saveDir);
     machine_ = std::make_unique<Machine>(exe, c);
     publish();

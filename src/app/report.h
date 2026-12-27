@@ -18,7 +18,7 @@ struct Check {
     std::string details;              // see describe(); empty when it does not start
     u32 frames = 0, played = 0;       // milliseconds of the game's time
     double speed = 0;                 // times as fast as the phone
-    bool sound = false, together = false, online = false; // what it has used or asked for
+    bool sound = false, together = false, online = false, texts = false; // what it has used or asked for
 };
 
 struct CheckOptions {

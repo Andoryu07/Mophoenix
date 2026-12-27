@@ -10,6 +10,7 @@
 #include "machine.h"
 #include "network.h"
 #include "online.h"
+#include "texts.h"
 
 namespace mpx {
 
@@ -55,6 +56,7 @@ public:
     std::shared_ptr<Online> onlineIn(std::initializer_list<Online::Step> steps) const; // null if none
     void answerOnline(const std::string& place, bool allowed);
     std::string onlineProblem(); // each only once
+    Texts& texts() { return texts_; }
 
     bool hasState() const { return fileExists(stateFile_); }
     void saveState(); // both throw Error
@@ -71,6 +73,7 @@ private:
     std::deque<std::string> said_;
     std::unique_ptr<Machine> machine_;
     std::atomic<u32> clock_{0};
+    Texts texts_;
 
     mutable std::mutex shared_; // guards the fields up to refused_
     Picture picture_;

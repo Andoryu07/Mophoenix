@@ -205,6 +205,62 @@ static void testCrash() {
     CHECK(fails([&] { s.saveState(); }));
 }
 
+static void testTexts() {
+    Bytes all;
+    for (int i = 0; i < 256; i++) all.push_back(u8(i));
+    all.push_back(' ');
+    for (const Bytes& b : {all, Bytes{' '}, Bytes{'\\', 'x', '4', '1'}, Bytes{}}) {
+        CHECK(unreadable(readable(b)) == b);
+        CHECK(unreadable("\xEF\xBB\xBF \r\n" + readable(b) + "\n ") == b);
+    }
+    CHECK(readable({'H', 'i', ' ', 0xE9, 10}) == "Hi \xC3\xA9\\x0A");
+    CHECK(unreadable("\\x4") == (Bytes{'\\', 'x', '4'}));
+
+    Texts t;
+    Texts::Message m;
+    u8 to[8] = {};
+    const u8 hey[] = {'h', 'e', 'y'};
+    CHECK(!t.asking(m) && !t.listens() && !t.hungry() && !t.give("A:one"));
+    auto out = t.open("123", "A:", false);
+    CHECK(!out->send(hey, 3) && !out->send(hey, 3));
+    CHECK(t.asking(m) && m.number == "123" && m.text == "A:hey" && m.copy == "A:hey");
+    t.answer(true);
+    CHECK(!t.asking(m));
+    CHECK(out->send(hey, 3) && !out->refused());
+    CHECK(!t.asking(m)); // once is enough
+    CHECK(!out->send(hey, 2));
+    t.answer(false);
+    CHECK(out->send(hey, 2) && out->refused());
+    CHECK(out->send(to, 3000) == true && out->refused()); // much too long, so nobody is asked
+    CHECK(!t.asking(m));
+    CHECK(!out->send(hey, 3));
+    out.reset(); // the game was left, or a state loaded
+    CHECK(!t.asking(m));
+
+    auto in = t.open("", "A:", true), other = t.open("", "B:", true);
+    CHECK(t.listens() && !t.hungry() && !in->available());
+    CHECK_EQ(in->receive(to, 8), size_t(0));
+    CHECK(t.hungry() > 0);
+    CHECK(!t.give("one") && !t.give("C:one") && !t.give("A:") && t.give(" A:one\n") && t.give("A:second") && t.give("B:x"));
+    CHECK(!t.hungry()); // the game has not looked yet
+    CHECK_EQ(in->available(), size_t(3));
+    CHECK_EQ(in->receive(to, 8), size_t(3));
+    CHECK(!t.hungry() && to[0] == 'o' && to[2] == 'e');
+    CHECK_EQ(in->receive(to, 2), size_t(2)); // one message for each call
+    CHECK_EQ(in->available(), size_t(0));
+    in.reset();
+    CHECK(t.give("A:later")); // kept until the game looks again
+    in = t.open("", "A:", true);
+    CHECK_EQ(in->receive(to, 8), size_t(5));
+    CHECK_EQ(other->receive(to, 8), size_t(1));
+    CHECK_EQ(in->receive(to, 8), size_t(0));
+    t.stopWaiting();
+    CHECK(!t.hungry());
+    CHECK(in->state() == Link::State::Closed && other->state() == Link::State::Open);
+    for (int i = 0; i < 20; i++) CHECK(t.give("B:x"));
+    CHECK(!t.give("B:x")); // the inbox is full
+}
+
 // Games that play, end, crash, show nothing or lack something
 static void testCheck() {
     Library lib(std::string(kHome) + "/checked");
@@ -268,7 +324,7 @@ int main() {
     makeDirs(kHome);
     const std::pair<const char*, void (*)()> tests[] = {
         {"settings", testSettings}, {"library", testLibrary}, {"session", testSession},
-        {"bindings", testBindings}, {"release without frames", testReleaseWithoutFrames}, {"crash", testCrash}, {"check", testCheck},
+        {"bindings", testBindings}, {"release without frames", testReleaseWithoutFrames}, {"crash", testCrash}, {"check", testCheck}, {"texts", testTexts},
     };
     return runTests(tests);
 }

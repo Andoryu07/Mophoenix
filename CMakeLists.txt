@@ -61,7 +61,8 @@ add_library(mophoenix_app STATIC
     src/app/painter.cpp
     src/app/report.cpp
     src/app/session.cpp
-    src/app/settings.cpp)
+    src/app/settings.cpp
+    src/app/texts.cpp)
 target_include_directories(mophoenix_app PUBLIC src/app)
 target_link_libraries(mophoenix_app PUBLIC mophoenix_demo Threads::Threads)
 if(WIN32)
