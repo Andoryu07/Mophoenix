@@ -25,6 +25,7 @@ struct Link {
     virtual bool send(const u8* from, size_t size) = 0; // false: no room now, try again
     virtual void close() = 0;
     virtual bool writable() { return true; }
+    virtual void expectMore() {} // others may follow the first one who comes
 
     // Datagrams: where the last one that was read came from, and where the next one goes
     virtual void sender(u32& address, u32& port) { address = port = 0; }

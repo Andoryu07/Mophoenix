@@ -119,20 +119,42 @@ std::string computerName() {
 
 // -------------------------------------------------------------- connection
 
-Connection::Connection(bool waits, Reach reach, std::string name, std::string game) : reach_(reach), name_(tidy(name)), game_(tidy(game)) {
+Connection::Connection(bool waits, Reach reach, std::string name, std::string game, u64 id) : reach_(reach), name_(tidy(name)), game_(tidy(game)) {
     std::random_device random;
-    id_ = meeting_ = u64(random()) << 32 | random();
-    const u32 here = reach == Reach::ThisComputer ? kLocal : 0;
-    if (!waits) {
-        datagrams_ = std::make_unique<Socket>(SOCK_DGRAM);
-        if (!datagrams_->ok() || !datagrams_->bind(here, 0)) {
-            end("The network cannot be used.");
-            return;
-        }
-        around_ = neighbours(reach);
-        step_ = Step::Searching;
+    id_ = meeting_ = id ? id : u64(random()) << 32 | random();
+    if (waits) {
+        open();
         return;
     }
+    datagrams_ = std::make_unique<Socket>(SOCK_DGRAM);
+    if (!datagrams_->ok() || !datagrams_->bind(reach == Reach::ThisComputer ? kLocal : 0, 0)) {
+        end("The network cannot be used.");
+        return;
+    }
+    around_ = neighbours(reach);
+    step_ = Step::Searching;
+}
+
+Connection::Connection(Connection& before) : reach_(before.reach_), name_(before.name_), game_(before.game_), quiet_(true), more_(true) {
+    std::lock_guard<std::mutex> g(before.lock_);
+    id_ = meeting_ = before.id_;
+    if (!before.listener_ || !before.datagrams_) {
+        open();
+        return;
+    }
+    listener_ = std::move(before.listener_);
+    datagrams_ = std::move(before.datagrams_);
+    port_ = before.port_;
+    step_ = Step::Waiting;
+}
+
+void Connection::expectMore() {
+    std::lock_guard<std::mutex> g(lock_);
+    more_ = true;
+}
+
+void Connection::open() {
+    const u32 here = reach_ == Reach::ThisComputer ? kLocal : 0;
     // Several copies may wait on one computer, each on its own port.
     for (u16 i = 0; i < kPorts; i++) {
         port_ = u16(kFirstPort + i);
@@ -223,8 +245,12 @@ void Connection::search() {
         if (f.player.name.empty()) f.player.name = "Player";
         f.seen = now;
         auto known = std::find_if(found_.begin(), found_.end(), [&](const Found& o) { return o.player.id == f.player.id; });
-        if (known != found_.end()) known->seen = now; // it may answer at several addresses
-        else if (found_.size() < kMostPlayers) found_.push_back(f);
+        if (known != found_.end()) { // it may answer at several addresses, and move to another port
+            known->seen = now;
+            if (known->port != f.port) known->address = f.address, known->port = f.port;
+        } else if (found_.size() < kMostPlayers) {
+            found_.push_back(f);
+        }
     }
     found_.erase(std::remove_if(found_.begin(), found_.end(), [&](const Found& f) { return now - f.seen > kForgetAfter; }), found_.end());
 }
@@ -245,8 +271,7 @@ void Connection::welcome() {
     if (heard == 1) {
         partner_ = name.empty() ? "Player" : name;
         out_ = hello();
-        listener_.reset();
-        datagrams_.reset();
+        if (!more_) listener_.reset(), datagrams_.reset();
         step_ = Step::Open;
     } else if (heard < 0 || n == 0 || n == -2 || in_.size() >= 1024 || Clock::now() > deadline_) {
         stream_.reset(); // someone else; go on waiting

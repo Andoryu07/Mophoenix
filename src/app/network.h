@@ -24,7 +24,9 @@ public:
     enum class Reach { Network, ThisComputer };
     enum class Step { Waiting, Searching, Connecting, Open, Closed };
 
-    Connection(bool waits, Reach reach, std::string name, std::string game);
+    // Several that wait for the same player have the same id; 0 makes one up.
+    Connection(bool waits, Reach reach, std::string name, std::string game, u64 id = 0);
+    explicit Connection(Connection& before); // goes on waiting at the same place
     ~Connection() override;
 
     // These may be called from any thread. Each also moves things along.
@@ -34,12 +36,14 @@ public:
     std::string partner() const;
     std::string problem() const; // why it did not work, if it did not
     bool left() const;           // the other side ended an open connection
+    bool quiet() const { return quiet_; } // waits while the game goes on
 
     State state() override;
     size_t available() override;
     size_t receive(u8* to, size_t most) override;
     bool send(const u8* from, size_t size) override;
     void close() override;
+    void expectMore() override;
 
     static constexpr u16 kFirstPort = 47210, kPorts = 8;
     // Where to ask for players, as numbers like 0x7F000001.
@@ -59,6 +63,7 @@ private:
     void welcome();
     void greet();
     void transfer();
+    void open();
     void end(const std::string& problem);
     Bytes hello() const;
     int readHello(std::string& name); // 1 done, 0 not all there yet, -1 something else
@@ -66,6 +71,8 @@ private:
     mutable std::mutex lock_;
     const Reach reach_;
     const std::string name_, game_;
+    const bool quiet_ = false;
+    bool more_ = false;
     u64 id_ = 0; // of this waiting player, or of this search
     u64 meeting_ = 0; // the waiting player's id, on both sides
     Step step_ = Step::Closed;
