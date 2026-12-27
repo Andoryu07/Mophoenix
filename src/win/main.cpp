@@ -230,6 +230,7 @@ void App::paint() {
             if (f.scaling == 0 && s >= 1) s = std::floor(s);
             const float w = std::round(float(f.game.width) * s), h = std::round(float(f.game.height) * s);
             const float x = std::floor(area.left + (aw - w) / 2), y = std::floor(area.top + (ah - h) / 2);
+            ui_->placeGame(double(x) / k, double(y) / k, double(w) / k, double(h) / k);
             if (ComPtr<ID2D1Bitmap> b = bitmap(f.game.pixels.data(), f.game.width, f.game.height, D2D1_ALPHA_MODE_IGNORE))
                 rt_->DrawBitmap(b.Get(), D2D1_RECT_F{x, y, x + w, y + h}, 1, f.scaling == 2 ? D2D1_BITMAP_INTERPOLATION_MODE_LINEAR : D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR);
         }
@@ -384,9 +385,22 @@ LRESULT App::handle(UINT m, WPARAM wp, LPARAM lp) {
         return 0;
     }
     case WM_MOUSELEAVE: ui_->mouseMove(-1, -1); return 0;
-    case WM_LBUTTONUP: ui_->click(x(), y()); return 0;
+    case WM_LBUTTONDOWN:
+        SetCapture(window_); // so that it also ends outside
+        ui_->press(x(), y());
+        return 0;
+    case WM_LBUTTONUP:
+        ReleaseCapture();
+        ui_->release();
+        ui_->click(x(), y());
+        return 0;
+    case WM_CAPTURECHANGED: ui_->release(); return 0;
     case WM_RBUTTONUP: ui_->rightClick(x(), y()); return 0;
-    case WM_LBUTTONDBLCLK: ui_->doubleClick(x(), y()); return 0;
+    case WM_LBUTTONDBLCLK:
+        SetCapture(window_);
+        ui_->press(x(), y());
+        ui_->doubleClick(x(), y());
+        return 0;
     case WM_MOUSEWHEEL: ui_->wheel(GET_WHEEL_DELTA_WPARAM(wp) > 0 ? 1 : -1); return 0;
     case WM_SYSKEYDOWN:
         if (wp == VK_RETURN && !(lp & (1 << 30))) return ui_->keyDown(VK_F11, Nav::F11, false), 0;

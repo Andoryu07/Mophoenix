@@ -64,7 +64,10 @@ public:
     void keyUp(int code);
     void releaseKeys();
     void setPads(const std::set<int>& pads, bool connected);
+    void placeGame(double x, double y, double w, double h) { place_ = {x, y, w, h}; } // where the host shows it, in canvas pixels
     void mouseMove(int x, int y);
+    void press(int x, int y); // the left button goes down, for phones with a pen
+    void release();
     void click(int x, int y);
     void rightClick(int x, int y);
     void doubleClick(int x, int y);
@@ -145,6 +148,8 @@ private:
     void hot(const Box& b, Action0 left, Action0 right = nullptr) { hots_.push_back({b, std::move(left), std::move(right)}); }
     bool over(const Box& b) const { return !covered_ && b.has(mouseX_, mouseY_); }
     const Hot* hotAt(int x, int y) const;
+    bool touches(int x, int y) const;
+    void movePen(int x, int y);
 
     void openMenu(std::string title, std::function<std::vector<Item>()> items);
     void closeMenus() { menus_.clear(), sync(); }
@@ -206,6 +211,9 @@ private:
     int mouseX_ = -1, mouseY_ = -1;
     bool covered_ = false; // something in front takes the mouse
     int selected_ = 0, first_ = 0, rows_ = 1;
+    struct { double x, y, w, h; } place_ = {};
+    bool pen_ = false;
+    int penX_ = 0, penY_ = 0;
     int chosen_ = -1;    // button picked in the controls screen
     int tabKey_ = 0;     // the code of Tab, which plays fast
     bool listening_ = false, userPaused_ = false, minimised_ = false, padConnected_ = false;

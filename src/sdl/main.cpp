@@ -188,6 +188,7 @@ void App::draw() {
         if (f.scaling == 0 && s >= 1) s = std::floor(s);
         const int gw = int(std::lround(f.game.width * s)), gh = int(std::lround(f.game.height * s));
         const SDL_Rect to = {area.x + (area.w - gw) / 2, area.y + (area.h - gh) / 2, gw, gh};
+        ui_->placeGame(double(to.x) / k, double(to.y) / k, double(to.w) / k, double(to.h) / k);
         if (SDL_Texture* t = game_.update(renderer_, f.game.pixels.data(), f.game.width, f.game.height)) {
             SDL_SetTextureScaleMode(t, f.scaling == 2 ? SDL_ScaleModeLinear : SDL_ScaleModeNearest);
             SDL_RenderCopy(renderer_, t, nullptr, &to);
@@ -249,9 +250,18 @@ void App::event(const SDL_Event& e) {
         ui_->mouseMove(x, y);
         break;
     }
+    case SDL_MOUSEBUTTONDOWN: {
+        int x = e.button.x, y = e.button.y;
+        toCanvas(x, y);
+        if (e.button.button != SDL_BUTTON_LEFT) break;
+        SDL_CaptureMouse(SDL_TRUE); // so that it also ends outside
+        ui_->press(x, y);
+        break;
+    }
     case SDL_MOUSEBUTTONUP: {
         int x = e.button.x, y = e.button.y;
         toCanvas(x, y);
+        if (e.button.button == SDL_BUTTON_LEFT) SDL_CaptureMouse(SDL_FALSE), ui_->release();
         if (e.button.button == SDL_BUTTON_RIGHT) ui_->rightClick(x, y);
         if (e.button.button == SDL_BUTTON_LEFT) {
             if (e.button.clicks == 2) ui_->doubleClick(x, y);

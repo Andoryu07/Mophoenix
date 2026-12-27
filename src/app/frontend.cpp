@@ -956,6 +956,7 @@ void Frontend::leaveGame() {
 
 void Frontend::sync() {
     if (session_) {
+    pen_ = false;
         const bool playing = view_ == View::Game && menus_.empty() && !dialog_;
         const bool pause = userPaused_ || minimised_ || !playing;
         Input in;
@@ -969,8 +970,10 @@ void Frontend::sync() {
         session_->setFast(fast);
         if (session_->paused() != pause && session_->status() == Session::Status::Running) session_->setPaused(pause);
     }
+            if (pen_) in.buttons |= BtnPen;
     redraw();
 }
+        in.penX = penX_, in.penY = penY_;
 
 void Frontend::togglePause() {
     if (session_ && session_->status() == Session::Status::Running) userPaused_ = !userPaused_;
@@ -1186,6 +1189,7 @@ void Frontend::setPads(const std::set<int>& pads, bool connected) {
     if (waiting()) return pressed(PadB) || pressed(PadBack) ? giveUp() : void();
     if (pressed(PadStart) && padKeys_.owner(PadStart) < 0) togglePause();
     if (pressed(PadBack) && padKeys_.owner(PadBack) < 0) leaveGame();
+    pen_ = false;
 }
 
 const Frontend::Hot* Frontend::hotAt(int x, int y) const {
@@ -1219,8 +1223,32 @@ void Frontend::click(int x, int y) {
     redraw();
 }
 
+// Is there a phone with a pen, and is this on its screen?
+bool Frontend::touches(int x, int y) const {
+    if (!session_ || view_ != View::Game || dialog_ || !menus_.empty() || waiting() || userPaused_ || hotAt(x, y)) return false;
+    if (session_->status() != Session::Status::Running || !kDevices[size_t(deviceFor(session_->game()))].pen) return false;
+    return x >= place_.x && y >= place_.y && x < place_.x + place_.w && y < place_.y + place_.h;
+}
+
+void Frontend::movePen(int x, int y) {
+    if (place_.w <= 0 || place_.h <= 0 || frame_.game.width <= 0) return;
+    penX_ = clampv(int(std::floor((x + 0.5 - place_.x) / place_.w * frame_.game.width)), 0, frame_.game.width - 1);
+    penY_ = clampv(int(std::floor((y + 0.5 - place_.y) / place_.h * frame_.game.height)), 0, frame_.game.height - 1);
+    sync();
+}
+
+void Frontend::press(int x, int y) {
+    pen_ = touches(x, y);
+    if (pen_) movePen(x, y);
+}
+
+void Frontend::release() {
+    if (pen_) pen_ = false, sync();
+}
+
 void Frontend::rightClick(int x, int y) {
     mouseX_ = x, mouseY_ = y;
+    if (pen_ && (x != -1 || y != -1)) movePen(x, y);
     if (dialog_) return;
     if (!menus_.empty()) return back();
     const Hot* h = hotAt(x, y);
@@ -1231,7 +1259,7 @@ void Frontend::rightClick(int x, int y) {
 }
 
 void Frontend::doubleClick(int x, int y) {
-    if (view_ == View::Game && menus_.empty() && !dialog_ && !hotAt(x, y)) toggleFullscreen();
+    if (view_ == View::Game && menus_.empty() && !dialog_ && !hotAt(x, y) && !touches(x, y)) toggleFullscreen();
 }
 
 void Frontend::wheel(int steps) {
