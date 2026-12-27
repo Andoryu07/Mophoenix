@@ -35,6 +35,8 @@ struct Host {
     virtual void openFolder(const std::string& path) = 0;
     virtual void showFile(const std::string& path) = 0;
     virtual void openPage(const std::string& url) = 0;
+    virtual void copy(const std::string& text) = 0; // to the clipboard
+    virtual std::string copied() = 0;               // from there; only when the player says so
     virtual bool fullscreen() const = 0;
     virtual void setFullscreen(bool on) = 0;
     virtual void quit() = 0; // Esc in the library
@@ -118,6 +120,7 @@ private:
         std::string title, text, yes, no;
         Action0 run, refuse;
         std::shared_ptr<Online> about; // the connection in question
+        bool sudden = false;           // comes in the middle of a game
     };
     struct Hot {
         Box box;
@@ -184,6 +187,9 @@ private:
     void watchOnline();
     void askOnline(const std::shared_ptr<Online>& o);
     void onlineMenu();
+    void watchTexts();
+    void textMenu();
+    void giveText();
     std::string serversFile() const { return library_.root() + "/servers.txt"; }
     void giveUp();
     bool waiting() const { return reaching_ || step_ == Connection::Step::Waiting || step_ == Connection::Step::Connecting; }
@@ -228,6 +234,8 @@ private:
     std::shared_ptr<Online> reaching_; // takes a while to connect, or waits
     std::chrono::steady_clock::time_point calmSince_{}, askedAt_{};
     bool online_ = false;
+    std::string lastText_; // what the game wanted to send, to copy
+    bool textHint_ = false;
     std::string toast_, clock_;
     std::chrono::steady_clock::time_point toastUntil_{};
 };

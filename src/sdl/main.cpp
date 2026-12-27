@@ -101,6 +101,13 @@ public:
     void openFolder(const std::string& path) override { SDL_OpenURL(fileUrl(path).c_str()); }
     void showFile(const std::string& path) override { openFolder(path.substr(0, path.find_last_of('/'))); }
     void openPage(const std::string& url) override { SDL_OpenURL(url.c_str()); }
+    void copy(const std::string& s) override { SDL_SetClipboardText(s.c_str()); }
+    std::string copied() override {
+        char* p = SDL_GetClipboardText();
+        const std::string s = p ? p : "";
+        SDL_free(p);
+        return s;
+    }
     bool fullscreen() const override { return fullscreen_; }
     void setFullscreen(bool on) override {
         fullscreen_ = on;

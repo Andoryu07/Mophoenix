@@ -19,7 +19,7 @@ static std::string g_pictures;
 
 namespace {
 struct FakeHost : Host {
-    std::string title, opened;
+    std::string title, opened, clipboard;
     Session* session = nullptr;
     bool full = false, quitted = false, canBrowse = false;
     int browsed = 0;
@@ -33,6 +33,8 @@ struct FakeHost : Host {
     void openFolder(const std::string& p) override { opened = p; }
     void showFile(const std::string& p) override { opened = p; }
     void openPage(const std::string& p) override { opened = p; }
+    void copy(const std::string& s) override { clipboard = s; }
+    std::string copied() override { return clipboard; }
     bool fullscreen() const override { return full; }
     void setFullscreen(bool on) override { full = on; }
     void quit() override { quitted = true; }
@@ -462,6 +464,105 @@ static void testPen() {
     }
 }
 
+// Sends "Your turn", then waits for a message and shows a dot in the column
+// that its first letter says, or in column 5 if there is none.
+static Bytes textGame() {
+    Asm a;
+    const u32 buffer = a.space(160), to = a.string("+46707360278:duel"), from = a.string(":duel"), hello = a.string("Your turn");
+    auto dot = [&](int row) {
+        a.call("vSetForeColor", 0x8000001Fu);
+        a.mov(A::P0, A::S2), a.set(A::P1, u32(row));
+        a.call("vPlot");
+        a.call("vFlipScreen", 1u);
+    };
+    a.address(A::P0, to), a.set(A::P1, 0x205), a.call("vStreamOpen"), a.mov(A::S1, A::R0);
+    a.mov(A::P0, A::S1), a.address(A::P1, hello), a.set(A::P2, 9), a.call("vStreamWrite");
+    a.op(A::Add, A::S2, A::R0, 1); // 10 when sent, 0 when not
+    a.call("vStreamClose", A::S1);
+    dot(1);
+    a.address(A::P0, from), a.set(A::P1, 0x8105), a.call("vStreamOpen"), a.mov(A::S1, A::R0);
+    a.mov(A::P0, A::S1), a.address(A::P1, buffer), a.set(A::P2, 160), a.call("vStreamRead");
+    a.set(A::S2, 5);
+    a.jumpIf(A::Eq, A::R0, A::ZERO, "none");
+    a.address(A::G0, buffer), a.load(A::S2, A::G0);
+    a.op(A::And, A::S2, A::S2, 0x3F);
+    a.label("none");
+    dot(2);
+    a.label("on");
+    a.call("vFlipScreen", 1u);
+    a.jump("on");
+    return a.build();
+}
+
+static void testTexts() {
+    Fixture t;
+    const std::string id = t.ui->library().addFile("Duel.mpn", textGame());
+    auto until = [&](const std::function<bool()>& f) { return waitFor([&] { t.ui->tick(); return f(); }); };
+    auto pause = [&](int ms) { waitFor([&] { t.ui->tick(); return false; }, ms); };
+    auto dot = [&](int x, int y) {
+        return until([&] {
+            const Picture p = t.ui->session()->picture();
+            return p.pixels[size_t(y * p.width + x)] != p.pixels.back();
+        });
+    };
+    t.host.clipboard = "secret";
+    t.ui->play(id);
+    CHECK(until([&] { return t.ui->dialogOpen(); }));
+    t.shot("text-out");
+    t.key(Nav::Enter);
+    CHECK(t.ui->dialogOpen()); // a key pressed by chance
+    pause(800);
+    t.key(Nav::Enter);
+    CHECK(!t.ui->dialogOpen());
+    CHECK(dot(10, 1));
+    CHECK(until([&] { return t.ui->dialogOpen(); }));
+    t.shot("text-in");
+    CHECK(t.host.clipboard == "secret");
+    pause(800);
+    t.key(Nav::Enter); // that is no message
+    CHECK(t.ui->dialogOpen());
+    t.shot("text-wrong");
+    t.key(Nav::Enter);
+    CHECK(!t.ui->dialogOpen());
+    CHECK(until([&] { return t.ui->dialogOpen(); })); // asks again
+    pause(800);
+    t.host.clipboard = "BEGIN:EGAMEmvm/duel:Go on\n";
+    t.key(Nav::Enter);
+    CHECK(!t.ui->dialogOpen());
+    CHECK(dot('G' & 0x3F, 2));
+
+    // Copied for a friend
+    pause(2600);
+    t.key(Nav::F3);
+    t.shot("text-menu");
+    for (int i = 0; i < 9 && t.ui->menuOpen(); i++) t.key(i < 8 ? Nav::Down : Nav::Enter);
+    t.shot("text-choices");
+    t.key(Nav::Enter);
+    CHECK(t.host.clipboard == "BEGIN:EGAMEmvm/duel:Your turn");
+    t.key(Nav::Esc);
+    CHECK(!t.ui->menuOpen());
+    t.ui->leaveGame();
+
+    // The other answers: not sent, and no more waiting
+    t.ui->play(id);
+    CHECK(until([&] { return t.ui->dialogOpen(); }));
+    pause(800);
+    t.key(Nav::Esc);
+    CHECK(dot(0, 1));
+    CHECK(until([&] { return t.ui->dialogOpen(); }));
+    pause(800);
+    t.key(Nav::Esc);
+    CHECK(dot(5, 2));
+    CHECK(!t.ui->dialogOpen());
+    t.ui->leaveGame();
+    t.ui->play(id); // leaving in the middle of a question
+    CHECK(until([&] { return t.ui->dialogOpen(); }));
+    t.ui->leaveGame();
+    t.ui->play(t.ui->library().addFile("Quits.mpn", smallGame("x")));
+    pause(300);
+    CHECK(!t.ui->dialogOpen());
+}
+
 static void testReport() {
     Asm a;
     a.call("vNobodyKnowsThis");
@@ -663,7 +764,7 @@ static void testOnline() {
 int main(int argc, char** argv) {
     if (argc > 1) g_pictures = argv[1];
     const std::pair<const char*, void (*)()> tests[] = {
-        {"font", testFont}, {"library", testLibrary}, {"menus", testMenus}, {"game", testGame}, {"controls", testControls}, {"sizes", testSizes}, {"together", testTogether}, {"party", testParty}, {"pen", testPen}, {"report", testReport}, {"online", testOnline},
+        {"font", testFont}, {"library", testLibrary}, {"menus", testMenus}, {"game", testGame}, {"controls", testControls}, {"sizes", testSizes}, {"together", testTogether}, {"party", testParty}, {"pen", testPen}, {"report", testReport}, {"texts", testTexts}, {"online", testOnline},
     };
     return runTests(tests);
 }

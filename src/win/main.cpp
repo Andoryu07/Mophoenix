@@ -151,6 +151,31 @@ public:
         ShellExecuteW(window_, L"open", L"explorer.exe", (L"/select,\"" + windowsPath(path) + L"\"").c_str(), nullptr, SW_SHOWNORMAL);
     }
     void openPage(const std::string& url) override { ShellExecuteW(window_, L"open", wide(url).c_str(), nullptr, nullptr, SW_SHOWNORMAL); }
+    void copy(const std::string& s) override {
+        const std::wstring w = wide(s);
+        if (!OpenClipboard(window_)) return;
+        EmptyClipboard();
+        if (HGLOBAL h = GlobalAlloc(GMEM_MOVEABLE, (w.size() + 1) * sizeof(wchar_t))) {
+            if (void* p = GlobalLock(h)) {
+                memcpy(p, w.c_str(), (w.size() + 1) * sizeof(wchar_t));
+                GlobalUnlock(h);
+                if (SetClipboardData(CF_UNICODETEXT, h)) h = nullptr; // belongs to the system now
+            }
+            if (h) GlobalFree(h);
+        }
+        CloseClipboard();
+    }
+    std::string copied() override {
+        std::wstring w;
+        if (!OpenClipboard(window_)) return "";
+        if (HANDLE h = GetClipboardData(CF_UNICODETEXT))
+            if (const auto* p = static_cast<const wchar_t*>(GlobalLock(h))) {
+                w.assign(p, wcsnlen(p, std::min<size_t>(GlobalSize(h) / sizeof(wchar_t), 20000)));
+                GlobalUnlock(h);
+            }
+        CloseClipboard();
+        return utf8(w);
+    }
     bool fullscreen() const override { return fullscreen_; }
     void setFullscreen(bool on) override;
     void quit() override {} // Esc would close the program too easily

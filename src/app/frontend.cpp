@@ -773,7 +773,8 @@ void Frontend::mainMenu() {
         }
         v.push_back({Icon::Full, "Full screen", "F11", false, false, [this] { toggleFullscreen(); }});
         if (!session_) v.push_back({Icon::Folder, "Open games folder", "", false, false, [this] { host_.openFolder(library_.gamesDir()); }});
-        v.push_back({Icon::Folder, "Open screenshots", "", false, false, [this] { host_.openFolder(library_.screenshotDir()); }});
+        if (session_ && (!lastText_.empty() || session_->texts().listens())) v.push_back({Icon::Letter, "Text messages", "", true, false, [this] { textMenu(); }}); // no room for both
+        else v.push_back({Icon::Folder, "Open screenshots", "", false, false, [this] { host_.openFolder(library_.screenshotDir()); }});
         if (session_) v.push_back({Icon::Warning, "Report a problem", "", false, false, [this] { askReport(); }});
         else v.push_back({Icon::Info, "About", "", false, false, [this] { about(); }});
         return v;
@@ -804,7 +805,7 @@ void Frontend::ask(Dialog d) {
 void Frontend::answer(bool yes) {
     if (!dialog_ || (yes && dialog_->yes.empty())) yes = false;
     // Someone in the middle of a game presses keys without having read this.
-    if (dialog_ && dialog_->about && std::chrono::steady_clock::now() - askedAt_ < std::chrono::milliseconds(700)) return;
+    if (dialog_ && dialog_->sudden && std::chrono::steady_clock::now() - askedAt_ < std::chrono::milliseconds(700)) return;
     const Action0 run = !dialog_ ? nullptr : yes ? dialog_->run : dialog_->refuse;
     dialog_.reset();
     if (run) run();
@@ -953,6 +954,8 @@ void Frontend::leaveGame() {
     players_ = 0;
     reaching_.reset();
     online_ = false;
+    lastText_.clear();
+    textHint_ = false;
     step_ = Connection::Step::Closed;
     view_ = View::Library;
     down_.clear();
@@ -1066,10 +1069,50 @@ void Frontend::askOnline(const std::shared_ptr<Online>& o) {
     if (o->waits()) text = "This game wants to let others on the network connect to this computer, at port " + std::to_string(o->port()) + ".";
     else if (o->place()[0] == ':') text = "This game wants to exchange messages with other computers, at port " + std::to_string(o->port()) + ".";
     else text = "This game wants to connect to\n" + o->place() + (o->instead().empty() ? "" : "\n(your list says so instead of " + o->instead() + ")");
+    askedAt_ = std::chrono::steady_clock::now();
     ask({Icon::Globe, "Go online?", text + "\n\nThe connection is not encrypted. Your answer counts until you leave the game.", "Allow", "No",
          [this, o] { if (session_) session_->answerOnline(o->place(), true); },
-         [this, o] { if (session_) session_->answerOnline(o->place(), false); }, o});
-    askedAt_ = std::chrono::steady_clock::now();
+         [this, o] { if (session_) session_->answerOnline(o->place(), false); }, o, true});
+}
+
+void Frontend::watchTexts() {
+    if (!session_ || session_->status() != Session::Status::Running || view_ != View::Game || dialog_ || !menus_.empty()) return;
+    Texts& texts = session_->texts();
+    if (Texts::Message m; texts.asking(m)) {
+        lastText_ = m.copy;
+        if (m.text.size() > 400) {
+            size_t n = 400;
+            while (n && (u8(m.text[n]) & 0xC0) == 0x80) n--;
+            m.text = m.text.substr(0, n) + "...";
+        }
+        askedAt_ = std::chrono::steady_clock::now();
+        ask({Icon::Letter, "Text message", "Mophoenix never really sends it. What should the game believe?\n\nTo " + m.number + ":\n" + m.text, "It was sent", "It failed",
+             [this] { if (session_) session_->texts().answer(true); },
+             [this] { if (session_) session_->texts().answer(false); }, nullptr, true});
+    } else if (texts.hungry() > 400) {
+        askedAt_ = std::chrono::steady_clock::now();
+        ask({Icon::Letter, "Waiting for a text message", "The game goes on when it gets a message from another player. Copy the text they gave you, then choose Paste.", "Paste", "Stop waiting",
+             [this] { giveText(); },
+             [this] { if (session_) session_->texts().stopWaiting(); }, nullptr, true});
+    } else if (texts.listens() && !textHint_) {
+        textHint_ = true;
+        toast("This game can get text messages, see the menu");
+    }
+}
+
+void Frontend::textMenu() {
+    openMenu("Text messages", [this] {
+        std::vector<Item> v;
+        if (!lastText_.empty()) v.push_back({Icon::Letter, "Copy what the game sent", "", false, false, [this] { host_.copy(lastText_), toast("Copied"); }});
+        if (session_ && session_->texts().listens()) v.push_back({Icon::Down, "Paste one for the game", "", false, false, [this] { giveText(); }});
+        return v;
+    });
+}
+
+void Frontend::giveText() {
+    if (!session_) return;
+    if (session_->texts().give(host_.copied())) return toast("The game has a new message");
+    problem("What you copied is not a message for this game. Copy all of it, from the first letter to the last.");
 }
 
 void Frontend::onlineMenu() {
@@ -1299,6 +1342,7 @@ void Frontend::wheel(int steps) {
 void Frontend::tick() {
     watchConnection();
     watchOnline();
+    watchTexts();
     if (toastUntil_ != std::chrono::steady_clock::time_point{} && std::chrono::steady_clock::now() >= toastUntil_) toastUntil_ = {}, redraw();
     if (view_ != View::Game || !host_.fullscreen())
         if (clock_ != format("%H:%M")) redraw();
