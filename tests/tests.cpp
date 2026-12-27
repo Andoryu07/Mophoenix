@@ -450,6 +450,62 @@ static void testBluetooth() {
     }
 }
 
+static void testPen() {
+    // Asks what the phone has, and where the pen is until it touches.
+    Asm a;
+    const u32 data = a.space(32);
+    a.address(A::S0, data);
+    a.set(A::G0, 6), a.store(A::G0, A::S0);
+    a.set(A::P0, 1);
+    a.mov(A::P1, A::S0);
+    a.call("vGetCaps");
+    a.call("vGetButtonData");
+    a.store(A::R0, A::S0, 8);
+    a.call("vGetPointerPos");
+    a.store(A::R0, A::S0, 12);
+    a.word(0x46);
+    const Bytes game = a.build();
+    for (int device : {2, 4}) {
+        Rig r(game, device);
+        Input in;
+        in.buttons = BtnPen | BtnFire, in.penX = 200, in.penY = 1000;
+        r.m->setInput(in);
+        while (r.m->run(1000) != Machine::Stop::Ended) {}
+        const u32 at = Memory::kGuard + ((u32(r.m->executable().code.size()) + 0xFFF) & ~0xFFFu) + data;
+        auto word = [&](u32 byte) { return r.m->memory().r32(at + byte); };
+        const bool pen = device == 4;
+        CHECK_EQ(word(0), (pen ? 9u : 8u) << 16 | 6);
+        CHECK_EQ(word(4) & 255, 12u);
+        CHECK_EQ(word(8), u32(pen ? BtnPen | BtnFire : BtnFire));
+        CHECK_EQ(word(12), pen ? 319u << 16 | 200 : 0u); // never outside the screen
+        CHECK(r.m->unknownFunctions().empty());
+    }
+}
+
+static void testWideText() {
+    auto r = execute([](Asm& a) {
+        const u32 to = a.space(64), one = a.bytes({'a', 0, 0x59, 1, 0, 0}), two = a.bytes({'b', 0, 0, 0});
+        a.address(A::S0, to);
+        for (u32 s : {one, two}) a.mov(A::P0, A::S0), a.address(A::P1, s), a.call("vStrCatU");
+        a.op(A::Sub, A::S1, A::R0, A::S0); // points at the end
+        a.load(A::S2, A::S0), a.load(A::S3, A::S0, 4);
+        a.address(A::P0, one), a.address(A::P1, one), a.call("vStrCmpU"), a.mov(A::S4, A::R0);
+        a.address(A::P0, one), a.address(A::P1, two), a.call("vStrCmpU"), a.mov(A::S5, A::R0);
+        a.mov(A::P0, A::S0), a.address(A::P1, one), a.call("vStrCmpU"), a.mov(A::S6, A::R0);
+        a.set(A::P0, 4), a.call("vGetSupportedRenderStates"), a.mov(A::S7, A::R0);
+        a.set(A::P0, 99), a.call("vGetSupportedRenderStates");
+    });
+    CHECK_EQ(r->reg(A::S1), 6u);
+    CHECK_EQ(r->reg(A::S2), 0x01590061u);
+    CHECK_EQ(r->reg(A::S3), u32('b'));
+    CHECK_EQ(r->reg(A::S4), 0u);
+    CHECK(s32(r->reg(A::S5)) < 0);
+    CHECK(s32(r->reg(A::S6)) > 0);
+    CHECK(r->reg(A::S7) != 0);
+    CHECK_EQ(r->reg(A::R0), 0u);
+    CHECK(r->log.empty());
+}
+
 // Seven guests and one too many, without a game
 static void testCrowd() {
     std::vector<std::shared_ptr<FakeLink>> made;
@@ -935,7 +991,7 @@ int main() {
         {"arithmetic", testArithmetic}, {"control flow", testControlFlow}, {"memory and heap", testMemoryAndHeap},
         {"strings", testStrings}, {"end of program", testTasksEndProgram}, {"missing function", testMissingFunction},
         {"loader", testLoader}, {"cipher", testCipher}, {"zip", testZip}, {"png", testPng}, {"audio", testAudio},
-        {"demo game", testDemoGame}, {"save files", testSaveFiles}, {"bluetooth", testBluetooth}, {"crowd", testCrowd}, {"several players", testSeveral}, {"treasure", testTreasure}, {"online", testOnline}, {"damaged states", testDamagedStates}, {"damaged games", testDamagedGames},
+        {"demo game", testDemoGame}, {"save files", testSaveFiles}, {"bluetooth", testBluetooth}, {"pen", testPen}, {"wide text", testWideText}, {"crowd", testCrowd}, {"several players", testSeveral}, {"treasure", testTreasure}, {"online", testOnline}, {"damaged states", testDamagedStates}, {"damaged games", testDamagedGames},
     };
     return runTests(tests);
 }

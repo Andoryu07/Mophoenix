@@ -175,6 +175,13 @@ void Renderer3D::setState(u32 state, u32 v) {
     }
 }
 
+bool Renderer3D::knowsState(u32 state) {
+    for (u32 s : {ZEnable, ZFunction, CullMode, ShadeMode, FogEnable, TextureEnable, TextureBlend, AlphaEnable, FilterMode, WrapMode,
+                  TransparentEnable, SpecularEnable, LightingEnable, ColorBlend, FogColor, FogMode, FogStart, FogEnd, FogDensity})
+        if (s == state) return true;
+    return false;
+}
+
 // -------------------------------------------------------------- textures
 
 bool Renderer3D::setTexture(u32 address, u32 format, u32 log2Width, u32 log2Height) {

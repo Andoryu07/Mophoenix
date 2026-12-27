@@ -173,6 +173,25 @@ void Machine::vStrCpyU() {
     ret(to);
 }
 
+void Machine::vStrCatU() {
+    u32 to = arg(0), from = arg(1);
+    while (mem_.r16(to)) to += 2;
+    while (u32 c = mem_.r16(from)) {
+        if (!mem_.valid(to, 4)) break;
+        mem_.w16(to, c);
+        to += 2;
+        from += 2;
+    }
+    mem_.w16(to, 0);
+    ret(to);
+}
+
+void Machine::vStrCmpU() {
+    u32 a = arg(0), b = arg(1);
+    while (mem_.r16(a) && mem_.r16(a) == mem_.r16(b)) a += 2, b += 2;
+    ret(mem_.r16(a) - mem_.r16(b));
+}
+
 void Machine::vStrToU() {
     u32 to = arg(0), from = arg(1);
     while (u32 c = mem_.r8(from)) {
@@ -598,8 +617,15 @@ void Machine::vGetButtonData() {
     u32 b = input_.buttons;
     for (auto& k : kJoystickKeys)
         if (input_.keys.count(k.key)) b |= k.button;
+    if (!kDevices[size_t(cfg_.device)].pen) b &= ~u32(BtnPen);
     polled();
     ret(b);
+}
+
+void Machine::vGetPointerPos() {
+    polled();
+    if (!kDevices[size_t(cfg_.device)].pen) return ret(0);
+    ret(u32(clampv(input_.penY, 0, screen_.height - 1)) << 16 | u32(clampv(input_.penX, 0, screen_.width - 1)));
 }
 
 void Machine::vTestKey() {
@@ -644,6 +670,13 @@ void Machine::vGetCaps() {
         mem_.w16(p + 4, u32(dev.width));
         mem_.w16(p + 6, u32(dev.height));
         break;
+    case 1: { // input: the keypad, and maybe a pen
+        const bool counts = mem_.r16(p) >= 6; // games made for older versions leave no room for the number of keys
+        mem_.w16(p, counts ? 6 : 4);
+        mem_.w16(p + 2, 8 | (dev.pen ? 1 : 0));
+        if (counts) mem_.w8(p + 4, 12);
+        break;
+    }
     case 2: // sound: tones, waves, MIDI, stereo, 8/16 bit, all controls
         mem_.w16(p, exe_->info.uses3D ? 12 : 4);
         mem_.w16(p + 2, 0x7FF);
@@ -696,12 +729,13 @@ const std::vector<Machine::Api>& Machine::systemApi() {
         API(vTerminateVMGP), API(vSetStackSize), API(vCreateTask), API(vDisposeTask), API(vTaskAlive), API(vThisTask),
         API(vSend), API(vReceive), API(vReceiveAny), API(vAbs), API(vLimit), API(htons), {"ntohs", &Machine::htons},
         API(htonl), {"ntohl", &Machine::htonl}, API(vStrLen), API(vStrCpy), API(vStrCat), API(vStrCmp), API(vStrLenU),
-        API(vStrCpyU), API(vStrToU), API(vitoa), API(vutoa), API(vatoi), API(vSprintf), API(vSprintfVa), API(DbgPrintf),
+        API(vStrCpyU), API(vStrCatU), API(vStrCmpU), API(vStrToU), API(vitoa), API(vutoa), API(vatoi), API(vSprintf), API(vSprintfVa), API(DbgPrintf),
         API(vDecompHdr), API(vDecompress), API(vStreamOpen), API(vStreamRead), API(vStreamWrite), API(vStreamSeek),
         API(vStreamClose), API(vStreamReady), API(vStreamMode), API(vStreamFrom), API(vStreamTo), API(vGetButtonData),
-        API(vTestKey), API(vScanKeys), API(vGetVMGPInfo),
+        API(vGetPointerPos), API(vTestKey), API(vScanKeys), API(vGetVMGPInfo),
         API(vUID), API(vMul16), API(vDiv16), API(vSinF16), API(vCosF16), {"vCheckDataCert", &Machine::returnOne},
         {"vCheckDataCertFile", &Machine::returnOne}, {"vCheckNetwork", &Machine::returnOne},
+        {"vCheckIMEI", &Machine::returnOne}, // the number of this phone is whatever the game expects
         {"vYieldToSystem", &Machine::returnZero},
     };
 #undef API

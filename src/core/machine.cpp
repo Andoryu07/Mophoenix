@@ -11,11 +11,11 @@ static constexpr u32 kTaskReturn = 0xF0, kConstructorReturn = 0xE0;
 const std::vector<DeviceProfile> kDevices = {
     {"Sony Ericsson T300", 101, 80, 0, 3},     {"Sony Ericsson T310", 101, 80, 1, 3},
     {"Sony Ericsson T610", 128, 160, 2, 3},    {"Nokia 7650", 176, 208, 3, 4},
-    {"Sony Ericsson P800", 208, 320, 4, 3},    {"Sony Ericsson T226", 101, 80, 5, 3},
-    {"Motorola A920", 208, 320, 6, 5},         {"Nokia N-Gage", 176, 208, 7, 4},
+    {"Sony Ericsson P800", 208, 320, 4, 3, true},    {"Sony Ericsson T226", 101, 80, 5, 3},
+    {"Motorola A920", 208, 320, 6, 5, true},         {"Nokia N-Gage", 176, 208, 7, 4},
     {"Nokia 3650", 176, 208, 8, 4},            {"Tiger Telematics Gametrac", 176, 220, 9, 7},
-    {"Sony Ericsson P900", 208, 320, 10, 3},   {"Nokia 6600", 176, 208, 11, 4},
-    {"Motorola A925", 208, 320, 12, 5},        {"Siemens SX1", 176, 220, 13, 8},
+    {"Sony Ericsson P900", 208, 320, 10, 3, true},   {"Nokia 6600", 176, 208, 11, 4},
+    {"Motorola A925", 208, 320, 12, 5, true},        {"Siemens SX1", 176, 220, 13, 8},
     {"Archos AV500", 176, 220, 14, 0},         {"Sendo X", 176, 220, 15, 10},
 };
 
@@ -136,6 +136,13 @@ void Machine::systemCall(int f) {
     const std::string& name = functionNames_[size_t(f)];
     if (missing_.insert(name).second) log("Function not implemented: " + name);
     ret(0);
+}
+
+std::vector<std::string> Machine::unknownFunctions() const {
+    std::set<std::string> names;
+    for (size_t i = 0; i < functions_.size(); i++)
+        if (!functions_[i]) names.insert(functionNames_[i]);
+    return {names.begin(), names.end()};
 }
 
 void Machine::trap(u32 pc) {

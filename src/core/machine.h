@@ -19,6 +19,7 @@ struct DeviceProfile {
     const char* name;
     int width, height;
     u32 model, vendor;
+    bool pen = false; // its screen can be touched
 };
 extern const std::vector<DeviceProfile> kDevices;
 // Picks a phone for a game from hints in its file name, e.g. "[T300]".
@@ -31,11 +32,13 @@ enum Button : u32 {
     BtnRight = 0x8,
     BtnFire = 0x10,
     BtnSelect = 0x20,
+    BtnPen = 0x40, // only on phones with a pen
     BtnFire2 = 0x100,
 };
 
 struct Input {
     u32 buttons = 0;
+    int penX = 0, penY = 0; // where the pen is, or was last
     std::set<u32> keys; // phone keypad: '0'..'9', '*', '#', or vendor codes
 };
 
@@ -81,7 +84,10 @@ public:
     // For tests and tools
     Memory& memory() { return mem_; }
     Cpu& cpu() { return cpu_; }
-    const std::set<std::string>& missingFunctions() const { return missing_; }
+    const Cpu& cpu() const { return cpu_; }
+    const DeviceProfile& device() const { return kDevices[size_t(cfg_.device)]; }
+    const std::set<std::string>& missingFunctions() const { return missing_; } // that were called
+    std::vector<std::string> unknownFunctions() const; // all that the game may call
     std::string lastCall() const { return lastCall_ < 0 ? "none" : functionNames_[size_t(lastCall_)]; }
 
 private:
@@ -232,10 +238,10 @@ private:
     void vGetTimeDateUTC(); void vGetRandom(); void vSetRandom(); void vGetCaps(); void vSysCtl(); void vTerminateVMGP();
     void vSetStackSize(); void vCreateTask(); void vDisposeTask(); void vTaskAlive(); void vThisTask(); void vSend();
     void vReceive(); void vReceiveAny(); void vAbs(); void vLimit(); void htons(); void htonl();
-    void vStrLen(); void vStrCpy(); void vStrCat(); void vStrCmp(); void vStrLenU(); void vStrCpyU(); void vStrToU();
+    void vStrLen(); void vStrCpy(); void vStrCat(); void vStrCmp(); void vStrLenU(); void vStrCpyU(); void vStrCatU(); void vStrCmpU(); void vStrToU();
     void vitoa(); void vutoa(); void vatoi(); void vSprintf(); void vSprintfVa(); void DbgPrintf();
     void vDecompHdr(); void vDecompress(); void vStreamOpen(); void vStreamRead(); void vStreamWrite(); void vStreamSeek();
-    void vStreamClose(); void vStreamReady(); void vStreamMode(); void vStreamFrom(); void vStreamTo(); void vGetButtonData(); void vTestKey(); void vScanKeys();
+    void vStreamClose(); void vStreamReady(); void vStreamMode(); void vStreamFrom(); void vStreamTo(); void vGetButtonData(); void vGetPointerPos(); void vTestKey(); void vScanKeys();
     void vGetVMGPInfo(); void vUID(); void returnOne(); void returnZero();
     void vMul16(); void vDiv16(); void vSinF16(); void vCosF16();
 
@@ -251,7 +257,7 @@ private:
     void vVectorTransformV4(); void vVectorProjectV3(); void vVectorProjectV4();
     void vCreatePlaneFromPoly(); void vCollisionVectorPoly(); void vCollisionVectorPlane(); void vCollisionPointBox();
     void vCollisionBoxBox(); void vBoxInViewFrustum();
-    void vInit3D(); void vSetViewport(); void vSetRenderState(); void vSetZBuffer(); void vGetZBufferValue();
+    void vInit3D(); void vSetViewport(); void vSetRenderState(); void vGetSupportedRenderStates(); void vSetZBuffer(); void vGetZBufferValue();
     void vSetTexture(); void vCreateTexture(); void vSetActiveTexture(); void vDeleteTexture(); void vDeleteAllTextures();
     void vGetInteger(); void vSetFogColor(); void vSetAmbientLight(); void vResetLights(); void vSetCameraPos();
     void vSetLight(); void vSetMaterial(); void vSetMaterial2(); void vLightPoint();

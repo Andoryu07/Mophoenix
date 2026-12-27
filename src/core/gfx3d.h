@@ -87,6 +87,7 @@ public:
 
     void reset(); // default states, no textures lost
     void setState(u32 state, u32 value);
+    static bool knowsState(u32 state);
 
     // Everything here is plain data, so it can go to save states as it is.
     struct State {

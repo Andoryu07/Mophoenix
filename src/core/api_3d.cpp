@@ -230,6 +230,8 @@ void Machine::vSetViewport() {
     gl_.s.height = s32(arg(3));
 }
 void Machine::vSetRenderState() { gl_.setState(arg(0), arg(1)); }
+// The manual has only the name. All values of the states we know work.
+void Machine::vGetSupportedRenderStates() { ret(Renderer3D::knowsState(arg(0)) ? ~0u : 0); }
 void Machine::vSetZBuffer() { gl_.clearDepth(arg(0)); }
 void Machine::vGetZBufferValue() { ret(gl_.depthAt(s32(arg(0)), s32(arg(1)))); }
 void Machine::vSetTexture() { ret(gl_.setTexture(arg(0), arg(1), arg(2) & 255, (arg(2) >> 8) & 255)); }
@@ -443,9 +445,9 @@ const std::vector<Machine::Api>& Machine::graphics3dApi() {
         API(vVectorProjectV3), API(vVectorProjectV4),
         API(vCreatePlaneFromPoly), API(vCollisionVectorPoly), API(vCollisionVectorPlane), API(vCollisionPointBox),
         API(vCollisionBoxBox), API(vBoxInViewFrustum),
-        API(vInit3D), API(vSetViewport), API(vSetRenderState), API(vSetZBuffer), API(vGetZBufferValue),
+        API(vInit3D), API(vSetViewport), API(vSetRenderState), API(vGetSupportedRenderStates), API(vSetZBuffer), API(vGetZBufferValue),
         API(vSetTexture), API(vCreateTexture), API(vSetActiveTexture), API(vDeleteTexture), API(vDeleteAllTextures),
-        {"vFreeTexture", &Machine::returnZero}, API(vGetInteger),
+        {"vFreeTexture", &Machine::returnZero}, {"vSetFunctionalTexture", &Machine::returnZero}, API(vGetInteger),
         API(vSetFogColor), API(vSetAmbientLight), API(vResetLights), API(vSetCameraPos), API(vSetLight),
         API(vSetMaterial), API(vSetMaterial2), API(vLightPoint),
         API(vRenderPrimitive), API(vRenderPrimitiveIndexed), API(vDrawPolygon), API(vDrawBillboard),
