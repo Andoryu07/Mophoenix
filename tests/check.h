@@ -1,6 +1,7 @@
 // Just enough of a test framework.
 #pragma once
 #include <exception>
+#include <cstdlib>
 #include <iostream>
 #include <utility>
 
@@ -23,8 +24,11 @@ template <class F> bool fails(F f) {
     return false;
 }
 
+// MPX_ONLY can name the tests to run, like "pen,report", to run parts side by side.
 template <size_t N> int runTests(const std::pair<const char*, void (*)()> (&tests)[N]) {
+    const char* only = std::getenv("MPX_ONLY");
     for (auto& t : tests) {
+        if (only && ("," + std::string(only) + ",").find("," + std::string(t.first) + ",") == std::string::npos) continue;
         int before = failures;
         try {
             t.second();
