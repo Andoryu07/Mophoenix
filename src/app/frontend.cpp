@@ -48,6 +48,13 @@ Frontend::Frontend(Host& host, const std::string& root, std::vector<Codes> keys,
         } catch (const Error&) {
         }
     }
+    if (!settings_.get("treasureAdded", 0)) {
+        settings_.set("treasureAdded", 1);
+        try {
+            library_.addFile("Treasure Rush.mpn", buildTreasure());
+        } catch (const Error&) {
+        }
+    }
 }
 
 Frontend::~Frontend() { leaveGame(); }

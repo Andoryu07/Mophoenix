@@ -34,6 +34,7 @@ public:
     // Memory
     void load(Reg d, Reg base, u32 off = 0) { word(0x57, r(d), r(base)); immediate(off); }
     void store(Reg v, Reg base, u32 off = 0) { word(0x54, r(v), r(base)); immediate(off); }
+    void loadByte(Reg d, Reg base, u32 off = 0) { word(0x58, r(d), r(base)); immediate(off); }
     void loadHalf(Reg d, Reg base, u32 off = 0) { word(0x59, r(d), r(base)); immediate(off); }
 
     // Data section; returns offsets for address()

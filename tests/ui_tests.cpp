@@ -55,7 +55,7 @@ struct Fixture {
             std::filesystem::remove_all(home);
             makeDirs(home);
             Settings s(home + "/settings.ini");
-            s.set("paddlesAdded", 1); // most tests want just one game
+            s.set("paddlesAdded", 1), s.set("treasureAdded", 1); // most tests want just one game
             s.set("sameComputer", 1);
         }
         if (!fileExists(home + "/settings.ini")) throw Error("The tests need their settings."); // they must not reach out
@@ -400,6 +400,66 @@ static void testTogether() {
     one.shot("player-left");
 }
 
+// Four complete programs, one host and three guests
+static void testParty() {
+    using Step = Connection::Step;
+    std::vector<std::unique_ptr<Fixture>> all;
+    for (int i = 0; i < 4; i++) {
+        all.push_back(std::make_unique<Fixture>(true, std::string(kHome) + "-party" + std::to_string(i)));
+        Frontend& ui = *all.back()->ui;
+        ui.play(ui.library().addFile("Treasure Rush.mpn", buildTreasure()));
+        CHECK_EQ(all.back()->host.title, "Treasure Rush");
+    }
+    Fixture& host = *all[0];
+    auto until = [&](const std::function<bool()>& f, int ms = 8000) {
+        return waitFor([&] {
+            for (auto& x : all) x->ui->tick();
+            return f();
+        }, ms);
+    };
+    auto hold = [&](Fixture& f, int code, int ms) {
+        f.ui->keyDown(code, code == 13 ? Nav::Enter : code == 1002 ? Nav::Down : Nav::None, false);
+        until([] { return false; }, ms);
+        f.ui->keyUp(code);
+    };
+    until([] { return false; }, 200);
+    hold(host, 13, 150);
+    CHECK(until([&] { return host.ui->connection() == Step::Waiting; }));
+    for (int i = 1; i < 4; i++) {
+        Fixture& g = *all[size_t(i)];
+        hold(g, 1002, 150), hold(g, 13, 150);
+        int place = -1;
+        CHECK(until([&] {
+            const auto c = g.ui->session()->connections();
+            const std::vector<Player> found = c.empty() ? std::vector<Player>() : c.back()->players();
+            for (size_t k = 0; k < found.size(); k++)
+                if (found[k].game == "Treasure Rush") place = int(k);
+            return place >= 0 && g.ui->menuOpen();
+        }));
+        for (int k = 0; k < place; k++) g.key(Nav::Down);
+        g.key(Nav::Enter);
+        CHECK(until([&] { return g.ui->connection() == Step::Open && host.ui->players() == i; }));
+        // The game of the host goes on while there is room for more.
+        CHECK(!host.ui->menuOpen() && host.ui->connection() == Step::Open);
+        host.shot("party-joined-" + std::to_string(i));
+    }
+    for (auto& x : all) {
+        const std::vector<Color> before = host.ui->session()->picture().pixels;
+        hold(*x, 1001, 250), hold(*x, 1004, 250);
+        CHECK(host.ui->session()->picture().pixels != before);
+    }
+    for (size_t i = 0; i < 4; i++) all[i]->shot("party-" + std::to_string(i));
+    all[2]->ui->leaveGame();
+    CHECK(until([&] { return host.ui->players() == 2; }));
+    host.shot("party-left");
+    CHECK(until([&] { return all[1]->ui->players() == 1; }));
+    host.key(Nav::F5);
+    CHECK(!host.ui->session()->hasState());
+    host.ui->leaveGame();
+    CHECK(until([&] { return all[1]->ui->players() == 0 && all[3]->ui->players() == 0; }));
+    CHECK(all[1]->ui->session()->status() == Session::Status::Running);
+}
+
 // Asks for a web page again and again, and shows a frame after each.
 static Bytes onlineGame(const std::string& address) {
     using A = Asm;
@@ -508,7 +568,7 @@ static void testOnline() {
 int main(int argc, char** argv) {
     if (argc > 1) g_pictures = argv[1];
     const std::pair<const char*, void (*)()> tests[] = {
-        {"font", testFont}, {"library", testLibrary}, {"menus", testMenus}, {"game", testGame}, {"controls", testControls}, {"sizes", testSizes}, {"together", testTogether}, {"online", testOnline},
+        {"font", testFont}, {"library", testLibrary}, {"menus", testMenus}, {"game", testGame}, {"controls", testControls}, {"sizes", testSizes}, {"together", testTogether}, {"party", testParty}, {"online", testOnline},
     };
     return runTests(tests);
 }

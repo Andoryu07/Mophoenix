@@ -644,6 +644,90 @@ static void testSeveral() {
     CHECK_EQ(word(80), ~0u);
 }
 
+// Eight machines play a round of Treasure Rush. All of them must see the same.
+static void testTreasure() {
+    struct Cable : FakeLink {
+        Cable* other = nullptr;
+        bool send(const u8* from, size_t size) override { return other->in.append(from, from + size), true; }
+        void close() override {
+            closed = true, now = State::Closed;
+            if (other) other->now = State::Closed;
+        }
+    };
+    const auto exe = std::make_shared<Executable>(buildTreasure());
+    // The variables are the first data of the game, see treasure.cpp.
+    const u32 at = Memory::kGuard + ((u32(exe->code.size()) + 0xFFF) & ~0xFFFu), field = at + 96;
+    std::shared_ptr<Cable> door;
+    std::vector<std::shared_ptr<Cable>> cables;
+    std::vector<std::unique_ptr<Machine>> phones;
+    u32 now = 0;
+    for (int i = 0; i < 8; i++) {
+        MachineConfig c;
+        c.clock = [&] { return now; };
+        c.link = [&](bool waits, Link*) -> std::shared_ptr<Link> {
+            auto made = std::make_shared<Cable>();
+            cables.push_back(made);
+            if (waits) return door = made;
+            made->other = door.get(), door->other = made.get();
+            made->now = door->now = Link::State::Open;
+            return made;
+        };
+        phones.push_back(std::make_unique<Machine>(exe, c));
+    }
+    auto word = [&](int phone, u32 byte) { return s32(phones[size_t(phone)]->memory().r32(field + byte)); };
+    auto points = [&](int phone, int player) { return word(phone, 16 + u32(player) * 12 + 8); };
+    auto step = [&](int phone, u32 buttons) {
+        Input in;
+        in.buttons = buttons;
+        phones[size_t(phone)]->setInput(in);
+        phones[size_t(phone)]->run(100000);
+    };
+    auto frames = [&](int n, const std::function<u32(int)>& buttons) {
+        for (; n > 0; n--) {
+            now += 35;
+            for (int i = 0; i < 8; i++)
+                if (phones[size_t(i)]) step(i, buttons(i));
+        }
+    };
+    auto idle = [](int) { return 0u; };
+    frames(3, idle);
+    frames(3, [](int i) { return i ? u32(BtnDown) : 0u; });
+    for (int i = 0; i < 8; i++) { // one after the other, so that the numbers are known
+        frames(3, [&](int k) { return k == i ? u32(BtnFire) : 0u; });
+        frames(3, idle);
+    }
+    for (int i = 0; i < 8; i++) {
+        CHECK_EQ(word(i, 0), i);
+        for (int k = 0; k < 8; k++) CHECK_EQ(points(i, k), 0);
+    }
+
+    // Number 5 runs for the treasure, the others stand still.
+    auto run = [&](int i) {
+        if (i != 5) return 0u;
+        const s32 x = word(5, 4) - word(5, 16 + 5 * 12), y = word(5, 8) - word(5, 16 + 5 * 12 + 4);
+        return u32((x > 5 ? BtnRight : x < -5 ? BtnLeft : 0) | (y > 5 ? BtnDown : y < -5 ? BtnUp : 0));
+    };
+    for (int n = 0; n < 2000 && word(0, 12) < 0; n++) frames(1, run);
+    frames(2, idle);
+    for (int i = 0; i < 8; i++) {
+        CHECK_EQ(word(i, 12), 5);
+        CHECK_EQ(points(i, 5), 10);
+    }
+    CHECK(phones[5]->screen().pixels != phones[4]->screen().pixels); // "You win!"
+
+    phones[3] = nullptr; // leaves
+    frames(120, idle);   // and another round begins
+    for (int i = 0; i < 8; i++) {
+        if (i == 3) continue;
+        CHECK_EQ(word(i, 12), -1);
+        for (int k = 0; k < 8; k++) CHECK_EQ(points(i, k), k == 3 ? -1 : 0);
+    }
+    phones[0] = nullptr; // without the host, all are back at the title
+    frames(80, idle);
+    for (int i = 1; i < 8; i++)
+        if (i != 3) CHECK(phones[size_t(i)]->screen().pixels == phones[1]->screen().pixels);
+}
+
 struct FakeServer : FakeLink {
     u32 toAddress = 0, toPort = 0;
     std::string lines;
@@ -851,7 +935,7 @@ int main() {
         {"arithmetic", testArithmetic}, {"control flow", testControlFlow}, {"memory and heap", testMemoryAndHeap},
         {"strings", testStrings}, {"end of program", testTasksEndProgram}, {"missing function", testMissingFunction},
         {"loader", testLoader}, {"cipher", testCipher}, {"zip", testZip}, {"png", testPng}, {"audio", testAudio},
-        {"demo game", testDemoGame}, {"save files", testSaveFiles}, {"bluetooth", testBluetooth}, {"crowd", testCrowd}, {"several players", testSeveral}, {"online", testOnline}, {"damaged states", testDamagedStates}, {"damaged games", testDamagedGames},
+        {"demo game", testDemoGame}, {"save files", testSaveFiles}, {"bluetooth", testBluetooth}, {"crowd", testCrowd}, {"several players", testSeveral}, {"treasure", testTreasure}, {"online", testOnline}, {"damaged states", testDamagedStates}, {"damaged games", testDamagedGames},
     };
     return runTests(tests);
 }
