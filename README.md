@@ -68,7 +68,14 @@ Some games fetch or send high scores, or play against others through a server. M
 - **You decide.** Before a game connects anywhere, Mophoenix shows where it wants to go. Your answer counts for that server until you leave the game. To switch this off for all games, choose **Menu → Online → Never connect** in the library.
 - **The servers of the time are most likely gone**, and their addresses may belong to somebody else today. The game then says that it could not connect, or gets an answer it does not understand.
 - **Replacement servers:** if you know a server that does the same job, or run one yourself, open **Menu → Online → Replacement servers** and add a line such as `www.old-server.com = new-server.org:8080`.
-- The connections are not encrypted, so do not enter a password that you use elsewhere. Secure addresses (`https`) and text messages (SMS) do not work.
+- The connections are not encrypted, so do not enter a password that you use elsewhere. Secure addresses (`https`) do not work.
+
+## Text messages
+
+Some games sent text messages (SMS), to challenge a friend or to a paid number of the time. Mophoenix never really sends one, so it cannot cost you anything.
+
+- **When a game sends a message**, you see the number and the text, and choose whether the game should believe that it was sent.
+- **To play with a friend**, choose **Menu → Text messages → Copy what the game sent** and give your friend the text in any way you like. Your friend copies it and chooses **Paste** when the game waits for a message, or **Menu → Text messages → Paste one for the game**. Mophoenix looks at what you copied only then, and passes it on only if it is a message for this game.
 
 ## When a game does not look or run right
 
@@ -92,7 +99,7 @@ Some games fetch or send high scores, or play against others through a server. M
 | Two players over Bluetooth or infrared | New in 0.7.0. Between two copies of Mophoenix, see [Playing together](#playing-together). Tried only with our own small game so far, not with real ones |
 | Online features (TCP, UDP and web requests) | New in 0.8.0. See [Online games](#online-games). Tried only with test servers so far, not with real games |
 | Up to eight players over Bluetooth | New in 0.9.0. How phones did this is not documented, so it is partly a guess. Works with our own small game, real ones may behave differently. If you know a game that uses it, please open an issue |
-| Text messages (SMS) | No |
+| Text messages (SMS) | New. Shown but never sent, see [Text messages](#text-messages). Tried only with a test program so far |
 
 This is a young project that has been tried with few commercial games so far. Reports are welcome.
 
