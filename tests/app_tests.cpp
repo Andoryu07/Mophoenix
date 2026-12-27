@@ -11,6 +11,7 @@
 #include "library.h"
 #include "pack.h"
 #include "pack_installer.h"
+#include "report.h"
 #include "session.h"
 #include "settings.h"
 
@@ -204,12 +205,70 @@ static void testCrash() {
     CHECK(fails([&] { s.saveState(); }));
 }
 
+// Games that play, end, crash, show nothing or lack something
+static void testCheck() {
+    Library lib(std::string(kHome) + "/checked");
+    auto check = [&](const char* name, const Bytes& game) {
+        const std::string id = lib.addFile(name, game);
+        CheckOptions o;
+        o.length = 30000;
+        return checkGame(lib, *lib.find(id), o);
+    };
+    auto says = [](const Check& c, const char* s) {
+        for (const std::string& r : c.remarks)
+            if (r.find(s) != std::string::npos) return true;
+        return false;
+    };
+    std::vector<Check> all;
+    all.push_back(check("Star.mpn", buildDemo()));
+    CHECK_EQ(int(all.back().verdict), int(Check::Good));
+    CHECK(all.back().remarks.empty());
+    CHECK_EQ(all.back().pictures.size(), size_t(4));
+    CHECK(all.back().pictures[0].pixels != all.back().pictures[3].pixels);
+    CHECK(all.back().frames > 500 && all.back().sound && !all.back().together);
+    CHECK(checkGame(lib, *lib.find(lib.addFile("Star.mpn", buildDemo()))).details == checkGame(lib, *lib.find(lib.addFile("Star.mpn", buildDemo()))).details); // the same every time
+    all.push_back(check("Paddles.mpn", buildPaddles()));
+    CHECK_EQ(int(all.back().verdict), int(Check::Good));
+    CHECK(all.back().together);
+
+    Asm quits;
+    quits.word(0x46);
+    all.push_back(check("Quits.mpn", quits.build()));
+    CHECK_EQ(int(all.back().verdict), int(Check::Bad));
+    CHECK(says(all.back(), "Ends by itself"));
+    Asm falls;
+    falls.set(A::RA, 0xEE), falls.enter(0), falls.leave(0);
+    all.push_back(check("Falls.mpn", falls.build()));
+    CHECK_EQ(int(all.back().verdict), int(Check::Bad));
+    CHECK(says(all.back(), "Stopped after 0 s: "));
+    Asm waits;
+    waits.label("on");
+    waits.call("vNever<b>Heard");
+    waits.call("vFlipScreen", 1u);
+    waits.jump("on");
+    waits.call("vNotUsed");
+    all.push_back(check("Empty.mpn", waits.build()));
+    CHECK_EQ(int(all.back().verdict), int(Check::Bad));
+    CHECK(says(all.back(), "stays empty") && says(all.back(), "not implemented: vNever") && says(all.back(), "missing: vNotUsed"));
+    CHECK_EQ(all.back().remarks.size(), size_t(3));
+
+    const std::string folder = std::string(kHome) + "/checks";
+    CHECK(writeChecks(folder, all, "1.2.3"));
+    Bytes b;
+    CHECK(readFile(folder + "/index.html", b));
+    const std::string page(b.begin(), b.end());
+    CHECK(page.find("3 broken") < page.find("2 plays"));
+    CHECK(page.find("Falls") < page.find("Paddles"));
+    CHECK(page.find("vNever&lt;b&gt;Heard") != std::string::npos && page.find("<b>Heard") == std::string::npos);
+    CHECK(fileExists(folder + "/pictures/5-4.png"));
+}
+
 int main() {
     std::filesystem::remove_all(kHome);
     makeDirs(kHome);
     const std::pair<const char*, void (*)()> tests[] = {
         {"settings", testSettings}, {"library", testLibrary}, {"session", testSession},
-        {"bindings", testBindings}, {"release without frames", testReleaseWithoutFrames}, {"crash", testCrash},
+        {"bindings", testBindings}, {"release without frames", testReleaseWithoutFrames}, {"crash", testCrash}, {"check", testCheck},
     };
     return runTests(tests);
 }

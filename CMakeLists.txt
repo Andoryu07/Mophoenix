@@ -59,6 +59,7 @@ add_library(mophoenix_app STATIC
     src/app/network.cpp
     src/app/online.cpp
     src/app/painter.cpp
+    src/app/report.cpp
     src/app/session.cpp
     src/app/settings.cpp)
 target_include_directories(mophoenix_app PUBLIC src/app)
@@ -68,6 +69,10 @@ if(WIN32)
 endif()
 
 configure_file(src/version.h.in ${CMAKE_BINARY_DIR}/generated/version.h)
+
+add_executable(mpncheck tools/mpncheck.cpp)
+target_include_directories(mpncheck PRIVATE ${CMAKE_BINARY_DIR}/generated)
+target_link_libraries(mpncheck PRIVATE mophoenix_app)
 
 if(WIN32)
     add_executable(Mophoenix WIN32 src/win/main.cpp src/win/audio_out.cpp src/win/controls.cpp src/win/app.rc)
