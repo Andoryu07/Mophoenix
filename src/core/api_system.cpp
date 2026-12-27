@@ -473,7 +473,7 @@ bool Machine::finishWait() {
             }
         } else if (state != Link::State::Closed) {
             if (!link->send(p, w.size)) return false;
-            result = w.size;
+            result = link->refused() ? ~0u : w.size;
         }
     }
     wait_ = Wait();
@@ -486,6 +486,17 @@ void Machine::vStreamOpen() {
     const bool waits = mode & ModeAccept;
     if (type == TypeBluetooth || type == TypeInfrared) return openLink(mode, cfg_.link ? cfg_.link(waits, nullptr) : nullptr);
     if (type == TypeSeveral) return openLink(mode, cfg_.link ? std::make_shared<Crowd>(waits, cfg_.link) : nullptr);
+    if (type == TypeText) {
+        // NUMBER:NAME or NUMBER::MARK
+        const std::string name = arg(0) ? cstr(arg(0)) : "";
+        const size_t colon = name.find(':');
+        const std::string number = name.substr(0, colon);
+        std::string mark = colon == std::string::npos ? "" : name.substr(colon + 1);
+        if (!mark.empty()) mark = mark[0] == ':' ? mark.substr(1) + ":" : "BEGIN:EGAMEmvm/" + mark + ":";
+        if (mark == ":") mark.clear();
+        const bool reads = mode & ModeRead;
+        return openLink(mode, cfg_.texts && (reads || !number.empty()) ? cfg_.texts(number, mark, reads) : nullptr);
+    }
     if (type != TypeTcp && type != TypeUdp && type != TypeWeb) return ret(u32(openStream(type == TypeResource ? "" : cstr(arg(0)), mode)));
     OnlineRequest r;
     r.kind = type == TypeTcp ? OnlineRequest::Tcp : type == TypeUdp ? OnlineRequest::Udp : OnlineRequest::Web;
@@ -517,6 +528,7 @@ void Machine::openLink(u32 mode, std::shared_ptr<Link> link) {
 void Machine::vStreamRead() {
     Stream* s = stream(s32(arg(0)));
     if (!s || s32(arg(2)) < 0) return ret(~0u);
+    if ((s->mode & 0xFF) == TypeText && !(s->mode & ModeRead)) return ret(~0u); // nothing would ever come
     if (s->remote) return arg(2) ? wait({Wait::Read, s32(arg(0)), arg(1), arg(2)}) : ret(0);
     u32 n = std::min(arg(2), u32(s->data.size()) - s->pos);
     u8* to = mem_.ptr(arg(1), n);
@@ -689,7 +701,7 @@ void Machine::vGetCaps() {
         break;
     case 3: // communication: files, and maybe TCP, UDP and the web, or Bluetooth and infrared, which Sony Ericsson phones use through OBEX
         mem_.w16(p, 4);
-        mem_.w16(p + 2, 1 | (cfg_.link ? 0x18 | (dev.vendor == kDevices[0].vendor ? 0x8000 : 0) : 0) | (cfg_.online ? 0x86 : 0));
+        mem_.w16(p + 2, 1 | (cfg_.link ? 0x18 | (dev.vendor == kDevices[0].vendor ? 0x8000 : 0) : 0) | (cfg_.online ? 0x86 : 0) | (cfg_.texts ? 0x20 : 0));
         break;
     case 4: // system: Unicode, vibration
         mem_.w16(p, 12);

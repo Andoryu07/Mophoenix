@@ -482,6 +482,77 @@ static void testPen() {
     }
 }
 
+// The example of the manual, and an answer
+static void testTexts() {
+    struct Phone : Link {
+        std::string sent, answer = "Hi!";
+        int asked = 0;
+        bool no = false;
+        State state() override { return State::Open; }
+        size_t available() override { return asked > 2 ? answer.size() : 0; }
+        size_t receive(u8* to, size_t most) override {
+            if (asked++ < 2) return 0;
+            const size_t n = std::min(most, answer.size());
+            std::copy_n(answer.begin(), n, to);
+            return n;
+        }
+        bool send(const u8* from, size_t n) override {
+            if (asked++ < 2) return false; // still thinking
+            sent.assign(from, from + n);
+            return true;
+        }
+        bool refused() override { return no; }
+        void close() override {}
+    };
+    struct Opened { std::string number, mark; bool reads; };
+    for (const bool no : {false, true}) {
+        Asm a;
+        const u32 data = a.space(64);
+        a.address(A::S0, data);
+        a.set(A::P0, 3), a.mov(A::P1, A::S0), a.call("vGetCaps");
+        const std::pair<const char*, u32> names[] = {{"+46707360278:sms", 0x205}, {"123::MYPFX", 0x305}, {":sms", 0x8105}, {"72323", 0x205}, {":sms", 0x205}};
+        u32 at = 4;
+        for (auto& n : names) {
+            a.address(A::P0, a.string(n.first)), a.set(A::P1, n.second), a.call("vStreamOpen");
+            a.store(A::R0, A::S0, at), at += 4;
+        }
+        a.load(A::P0, A::S0, 4), a.address(A::P1, a.string("Testing sms!")), a.set(A::P2, 12), a.call("vStreamWrite");
+        a.store(A::R0, A::S0, 24);
+        a.load(A::P0, A::S0, 4), a.op(A::Add, A::P1, A::S0, 48), a.set(A::P2, 8), a.call("vStreamRead"); // only for writing
+        a.store(A::R0, A::S0, 28);
+        a.load(A::P0, A::S0, 12), a.op(A::Add, A::P1, A::S0, 48), a.set(A::P2, 8), a.call("vStreamRead");
+        a.store(A::R0, A::S0, 32);
+        a.word(0x46);
+        const auto exe = std::make_shared<Executable>(a.build());
+        const u32 base = Memory::kGuard + ((u32(exe->code.size()) + 0xFFF) & ~0xFFFu) + data;
+        std::vector<Opened> opened;
+        std::vector<std::shared_ptr<Phone>> phones;
+        MachineConfig c;
+        c.clock = [] { return 0u; };
+        c.texts = [&](const std::string& number, const std::string& mark, bool reads) {
+            opened.push_back({number, mark, reads});
+            phones.push_back(std::make_shared<Phone>());
+            phones.back()->no = no;
+            return phones.back();
+        };
+        Machine m(exe, c);
+        for (int i = 0; i < 50 && m.run(10000) != Machine::Stop::Ended; i++) {}
+        auto word = [&](u32 byte) { return m.memory().r32(base + byte); };
+        CHECK_EQ(opened.size(), size_t(4)); // to nobody is not possible
+        CHECK(opened[0].number == "+46707360278" && opened[0].mark == "BEGIN:EGAMEmvm/sms:" && !opened[0].reads);
+        CHECK(opened[1].number == "123" && opened[1].mark == "MYPFX:" && opened[1].reads);
+        CHECK(opened[2].number.empty() && opened[2].mark == "BEGIN:EGAMEmvm/sms:" && opened[2].reads);
+        CHECK(opened[3].number == "72323" && opened[3].mark.empty());
+        CHECK_EQ(word(20), ~0u);
+        CHECK_EQ(word(24), no ? ~0u : 12u);
+        CHECK(phones[0]->sent == "Testing sms!");
+        CHECK_EQ(word(28), ~0u);
+        CHECK_EQ(word(32), 3u);
+        CHECK_EQ(word(48) & 0xFFFFFF, u32('H' | 'i' << 8 | '!' << 16));
+        CHECK_EQ(word(0) >> 16 & 0x20, 0x20u);
+    }
+}
+
 static void testWideText() {
     auto r = execute([](Asm& a) {
         const u32 to = a.space(64), one = a.bytes({'a', 0, 0x59, 1, 0, 0}), two = a.bytes({'b', 0, 0, 0});
@@ -991,7 +1062,7 @@ int main() {
         {"arithmetic", testArithmetic}, {"control flow", testControlFlow}, {"memory and heap", testMemoryAndHeap},
         {"strings", testStrings}, {"end of program", testTasksEndProgram}, {"missing function", testMissingFunction},
         {"loader", testLoader}, {"cipher", testCipher}, {"zip", testZip}, {"png", testPng}, {"audio", testAudio},
-        {"demo game", testDemoGame}, {"save files", testSaveFiles}, {"bluetooth", testBluetooth}, {"pen", testPen}, {"wide text", testWideText}, {"crowd", testCrowd}, {"several players", testSeveral}, {"treasure", testTreasure}, {"online", testOnline}, {"damaged states", testDamagedStates}, {"damaged games", testDamagedGames},
+        {"demo game", testDemoGame}, {"save files", testSaveFiles}, {"bluetooth", testBluetooth}, {"pen", testPen}, {"wide text", testWideText}, {"texts", testTexts}, {"crowd", testCrowd}, {"several players", testSeveral}, {"treasure", testTreasure}, {"online", testOnline}, {"damaged states", testDamagedStates}, {"damaged games", testDamagedGames},
     };
     return runTests(tests);
 }

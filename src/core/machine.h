@@ -56,6 +56,9 @@ struct MachineConfig {
     std::function<std::shared_ptr<Link>(bool accept, Link* before)> link; // see Crowd
     // Connections over the internet; games without it are told that there is none.
     std::function<std::shared_ptr<Link>(const OnlineRequest&)> online;
+    // Text messages: to a number, which may be empty when the game only reads.
+    // Each one starts with the mark. Without it, the phone has none.
+    std::function<std::shared_ptr<Link>(const std::string& number, const std::string& mark, bool reads)> texts;
 };
 
 class Machine final : private Cpu::Host {
@@ -159,6 +162,7 @@ private:
         TypeUdp = 2,
         TypeBluetooth = 3,
         TypeInfrared = 4,
+        TypeText = 5,
         TypeResource = 7,
         TypeWeb = 8,
         TypeSeveral = 9, // Bluetooth, too
