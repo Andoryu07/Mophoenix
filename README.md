@@ -91,7 +91,7 @@ Some games sent text messages (SMS), to challenge a friend or to a paid number o
 | Encrypted games for Sony Ericsson phones | Yes |
 | Sound effects, tones, MIDI and tracker music | Yes |
 | Saves and save states | Yes |
-| Touch screens | New. The mouse is the pen. Tried only with a test program so far |
+| Touch screens | New in 1.0.0. The mouse is the pen. Tried only with a test program so far |
 | 3D games | New in 0.2.0. Tried only with a test scene so far, not with real games |
 | Packed Symbian and Pocket PC versions (`.mpn`) | New in 0.5.0. Tried only with games packed for testing so far, not with real releases. Some may be encrypted with a key that is not known |
 | Installers for Symbian (`.sis`) and Pocket PC (`.cab`) | New in 0.6.0. The game is taken out, nothing in the installer is run. Tried only with installers made for testing so far |
@@ -99,7 +99,7 @@ Some games sent text messages (SMS), to challenge a friend or to a paid number o
 | Two players over Bluetooth or infrared | New in 0.7.0. Between two copies of Mophoenix, see [Playing together](#playing-together). Tried only with our own small game so far, not with real ones |
 | Online features (TCP, UDP and web requests) | New in 0.8.0. See [Online games](#online-games). Tried only with test servers so far, not with real games |
 | Up to eight players over Bluetooth | New in 0.9.0. How phones did this is not documented, so it is partly a guess. Works with our own small game, real ones may behave differently. If you know a game that uses it, please open an issue |
-| Text messages (SMS) | New. Shown but never sent, see [Text messages](#text-messages). Tried only with a test program so far |
+| Text messages (SMS) | New in 1.0.0. Shown but never sent, see [Text messages](#text-messages). Tried only with a test program so far |
 
 This is a young project that has been tried with few commercial games so far. Reports are welcome.
 
