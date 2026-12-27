@@ -88,7 +88,7 @@ Some games fetch or send high scores, or play against others through a server. M
 | Installers for Symbian 9 and later, and `.exe` installers | No |
 | Two players over Bluetooth or infrared | New in 0.7.0. Between two copies of Mophoenix, see [Playing together](#playing-together). Tried only with our own small game so far, not with real ones |
 | Online features (TCP, UDP and web requests) | New in 0.8.0. See [Online games](#online-games). Tried only with test servers so far, not with real games |
-| Up to eight players over Bluetooth | New. How phones did this is not documented, so it is partly a guess. Works with our own small game, real ones may behave differently. If you know a game that uses it, please open an issue |
+| Up to eight players over Bluetooth | New in 0.9.0. How phones did this is not documented, so it is partly a guess. Works with our own small game, real ones may behave differently. If you know a game that uses it, please open an issue |
 | Text messages (SMS) | No |
 
 This is a young project that has been tried with few commercial games so far. Reports are welcome.
