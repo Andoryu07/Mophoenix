@@ -4,6 +4,7 @@
 #include <thread>
 
 #include "check.h"
+#include "crowd.h"
 #include "network.h"
 
 #ifdef _WIN32
@@ -174,6 +175,93 @@ static void testSeveral() {
     }));
 }
 
+// One host and seven guests, who all pick it from their lists at once
+static void testCrowd() {
+    const std::string name = "Party" + kRun;
+    std::vector<std::shared_ptr<Connection>> made;
+    Crowd host(true, [&](bool, Link* before) {
+        auto* old = dynamic_cast<Connection*>(before);
+        made.push_back(old ? std::make_shared<Connection>(*old) : std::make_shared<Connection>(true, Reach::ThisComputer, name, "Test game"));
+        return made.back();
+    });
+    std::vector<std::unique_ptr<Connection>> guests;
+    std::vector<bool> joined(8);
+    for (int i = 0; i < 7; i++) guests.push_back(make(false, "Guest " + std::to_string(i)));
+    auto all = [&](size_t count) {
+        return waitFor([&] {
+            host.state();
+            size_t open = 0;
+            for (size_t i = 0; i < guests.size(); i++) {
+                if (guests[i]->step() == Step::Searching)
+                    for (const Player& p : guests[i]->players())
+                        if (p.name == name && !joined[i]) joined[i] = true, guests[i]->join(p.id);
+                open += guests[i]->step() == Step::Open;
+            }
+            return open == count;
+        }, 12000);
+    };
+    CHECK(all(7));
+    s32 id = 0;
+    u32 sign = 0;
+    int came = 0;
+    CHECK(waitFor([&] {
+        host.state();
+        while (host.news(id, sign)) came += sign == Crowd::Joined;
+        return came == 7;
+    }));
+    for (auto& g : guests) CHECK_EQ(g->partner(), name);
+    // No room, so nobody finds it any more.
+    auto late = make(false, "Late");
+    waitFor([&] { return host.state(), late->step(), false; }, 900);
+    for (const Player& p : late->players()) CHECK(p.name != name);
+
+    // Everybody says something and gets an answer of its own.
+    for (size_t i = 0; i < 7; i++) CHECK(say(*guests[i], std::string(1, char('a' + i))));
+    int heard = 0;
+    CHECK(waitFor([&] {
+        host.state();
+        for (u8 b; host.receive(&b, 1);) heard++, host.aim(host.from()), host.send(&b, 1);
+        return heard == 7;
+    }));
+    for (size_t i = 0; i < 7; i++) CHECK_EQ(read(*guests[i], 1), std::string(1, char('a' + i)));
+
+    // Somebody leaves, and the one who was late finds the free place.
+    guests[2]->close();
+    CHECK(waitFor([&] { return host.state(), host.news(id, sign); }));
+    CHECK_EQ(sign, u32(Crowd::Left));
+    guests[2] = std::move(late);
+    joined[2] = false;
+    CHECK(all(7));
+    const s32 freed = id;
+    CHECK(waitFor([&] { return host.state(), host.news(id, sign); }));
+    CHECK_EQ(id, freed);
+    host.close();
+    for (auto& g : guests) CHECK(waitFor([&] { return g->step() == Step::Closed; }));
+}
+
+// A game may also open one connection after the other. The host has the same
+// id each time, and may be at another port.
+static void testOneByOne() {
+    const std::string name = "Again" + kRun;
+    auto host = [&] { return std::make_unique<Connection>(true, Reach::ThisComputer, name, "Test game", std::hash<std::string>()(kRun) | 1); };
+    std::vector<std::unique_ptr<Connection>> hosts, guests;
+    for (int i = 0; i < 3; i++) guests.push_back(make(false, "Guest"));
+    for (size_t i = 0; i < 3; i++) {
+        hosts.push_back(host());
+        CHECK(hosts[i]->step() == Step::Waiting);
+        std::thread helper([&] { waitFor([&] { return hosts[i]->step() == Step::Open; }, 9000); });
+        const u64 id = find(*guests[i], name);
+        waitFor([&] { return guests[i]->players(), false; }, 800); // until it has heard of the new port
+        guests[i]->join(id);
+        CHECK(waitFor([&] { return guests[i]->step() == Step::Open; }));
+        helper.join();
+    }
+    for (size_t i = 0; i < 3; i++) {
+        CHECK(say(*hosts[i], std::to_string(i)));
+        CHECK_EQ(read(*guests[i], 1), std::to_string(i));
+    }
+}
+
 // Strangers that talk nonsense do not disturb a waiting player.
 static void testStrangers() {
     auto host = make(true, "Calm" + kRun);
@@ -300,7 +388,7 @@ int main(int argc, char** argv) {
         return runTests(tests);
     }
     const std::pair<const char*, void (*)()> tests[] = {
-        {"two players", testMeet}, {"several players", testSeveral}, {"strangers", testStrangers}, {"names", testNames}, {"places to ask", testPlacesToAsk},
+        {"two players", testMeet}, {"several players", testSeveral}, {"crowd", testCrowd}, {"one by one", testOneByOne}, {"strangers", testStrangers}, {"names", testNames}, {"places to ask", testPlacesToAsk},
     };
     return runTests(tests);
 }
