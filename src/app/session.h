@@ -46,8 +46,9 @@ public:
     bool fast() const { return fast_; }
     void setMaxFps(int fps) { maxFps_ = fps; }
     Audio& audio() { return machine_->audio(); }
-    // To the second player; null until the game asks for one.
-    std::shared_ptr<Connection> connection() const;
+    // To other players, in the order the game asked for them, until forgotten
+    std::vector<std::shared_ptr<Connection>> connections() const;
+    void forget(const std::shared_ptr<Connection>& c);
     // Over the internet. An answer counts for this server until the game is left.
     std::shared_ptr<Online> onlineIn(std::initializer_list<Online::Step> steps) const; // null if none
     void answerOnline(const std::string& place, bool allowed);
@@ -73,7 +74,8 @@ private:
     Input input_, pressed_; // now, and recently
     u32 pressedAt_ = 0;
     std::string error_;
-    std::shared_ptr<Connection> connection_;
+    std::vector<std::shared_ptr<Connection>> connections_;
+    u64 hostId_ = 0; // of this game while it waits for others
     std::vector<std::shared_ptr<Online>> online_;
     std::set<std::string> allowed_, refused_;
 

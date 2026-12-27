@@ -424,12 +424,29 @@ bool Machine::finishWait() {
         } else if (state != Link::State::Closed) {
             return false;
         }
+    } else if (w.what == Wait::News) {
+        // Who comes and goes, and what the others send, in one call
+        Crowd* crowd = s ? s->crowd.get() : nullptr;
+        u8* p = mem_.ptr(w.address, w.size);
+        s32 id = Crowd::kEverybody;
+        u32 sign = 0;
+        result = 0;
+        if (crowd && !crowd->news(id, sign)) {
+            result = p && w.size ? u32(crowd->receive(p, w.size)) : 0;
+            if (w.size && !p) result = ~0u;
+            else if (result) id = crowd->from();
+            else if (state != Link::State::Closed && !(w.size == 0 && crowd->available())) return false;
+        }
+        mem_.w32(arg(3) + 4, u32(id));
+        mem_.w32(arg(3) + 8, sign);
     } else if (u8* p = mem_.ptr(w.address, w.size)) {
         if (w.what != Wait::Write) {
             if (link) link->finish();
             result = link ? u32(link->receive(p, w.size)) : 0;
             if (!result && state != Link::State::Closed) return false;
-            if (result && w.what == Wait::ReadFrom) {
+            if (result && w.what == Wait::ReadFrom && s->crowd) {
+                mem_.w32(arg(3) + 4, u32(s->crowd->from()));
+            } else if (result && w.what == Wait::ReadFrom) {
                 u32 address = 0, port = 0;
                 link->sender(address, port);
                 mem_.w32(arg(3) + 4, address);
@@ -448,7 +465,8 @@ bool Machine::finishWait() {
 void Machine::vStreamOpen() {
     const u32 mode = arg(1), type = mode & 0xFF;
     const bool waits = mode & ModeAccept;
-    if (type == TypeBluetooth || type == TypeInfrared) return openLink(mode, cfg_.link ? cfg_.link(waits) : nullptr);
+    if (type == TypeBluetooth || type == TypeInfrared) return openLink(mode, cfg_.link ? cfg_.link(waits, nullptr) : nullptr);
+    if (type == TypeSeveral) return openLink(mode, cfg_.link ? std::make_shared<Crowd>(waits, cfg_.link) : nullptr);
     if (type != TypeTcp && type != TypeUdp && type != TypeWeb) return ret(u32(openStream(type == TypeResource ? "" : cstr(arg(0)), mode)));
     OnlineRequest r;
     r.kind = type == TypeTcp ? OnlineRequest::Tcp : type == TypeUdp ? OnlineRequest::Udp : OnlineRequest::Web;
@@ -470,6 +488,7 @@ void Machine::openLink(u32 mode, std::shared_ptr<Link> link) {
     Stream s;
     s.mode = mode;
     s.remote = true;
+    s.crowd = std::dynamic_pointer_cast<Crowd>(link);
     s.link = std::move(link);
     const s32 h = nextStream_++;
     streams_[h] = std::move(s);
@@ -491,6 +510,7 @@ void Machine::vStreamRead() {
 void Machine::vStreamWrite() {
     Stream* s = stream(s32(arg(0)));
     u32 n = arg(2);
+    if (s && s->crowd) s->crowd->aim(Crowd::kEverybody);
     if (s && s->remote) return n ? wait({Wait::Write, s32(arg(0)), arg(1), n}) : ret(0);
     const u8* from = mem_.ptr(arg(1), n);
     if (!s || !s->writable || !from || s->pos + u64(n) > 16u << 20) return ret(~0u);
@@ -506,10 +526,11 @@ void Machine::vStreamWrite() {
 void Machine::vStreamFrom() {
     Stream* s = stream(s32(arg(0)));
     const u32 extra = arg(3), type = s ? s->mode & 0xFF : 0;
-    if (!s || !s->remote || !extra || (type != TypeUdp && type != TypeWeb)) return vStreamRead();
+    if (!s || !s->remote || !extra || (type != TypeUdp && type != TypeWeb && type != TypeSeveral)) return vStreamRead();
     if (s32(arg(2)) < 0) return ret(~0u);
+    if (type == TypeSeveral && mem_.r32(extra) >= 12) return wait({Wait::News, s32(arg(0)), arg(1), arg(2)});
     const Wait w = {Wait::ReadFrom, s32(arg(0)), arg(1), arg(2)};
-    if (type == TypeUdp) return w.size ? wait(w) : ret(0);
+    if (type != TypeWeb) return w.size ? wait(w) : ret(0);
     const u32 what = mem_.r32(extra + 4);
     if (what > 1) return ret(~0u);
     wait({what ? Wait::Answer : Wait::Headers, w.handle, w.address, w.size});
@@ -518,6 +539,12 @@ void Machine::vStreamFrom() {
 void Machine::vStreamTo() {
     Stream* s = stream(s32(arg(0)));
     const u32 extra = arg(3), type = s ? s->mode & 0xFF : 0;
+    if (s && s->crowd && extra) {
+        const s32 id = s32(mem_.r32(extra + 4));
+        if (mem_.r32(extra) >= 12 && mem_.r32(extra + 8) == Crowd::Left) return s->crowd->dismiss(id), ret(0);
+        if (s32(arg(2)) < 0 || !s->crowd->aim(id)) return ret(~0u);
+        return arg(2) ? wait({Wait::Write, s32(arg(0)), arg(1), arg(2)}) : ret(0);
+    }
     if (s && s->link && extra) {
         if (type == TypeUdp) s->link->aim(mem_.r32(extra + 4), mem_.r32(extra + 8));
         if (type == TypeWeb && mem_.r32(extra + 4) == 0) s->link->setHeaders(mem_.r32(extra + 8) ? cstr(mem_.r32(extra + 8)) : "");
@@ -552,6 +579,7 @@ void Machine::vStreamReady() {
     u32 ready = 0;
     if (arg(1) & ModeRead && (!open || s->link->available())) ready |= ModeRead;
     if (arg(1) & ModeWrite && open && s->link->writable()) ready |= ModeWrite;
+    if (open && s->crowd) ready |= s->crowd->signs();
     ret(ready);
 }
 

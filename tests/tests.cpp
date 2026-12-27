@@ -398,7 +398,7 @@ static void testBluetooth() {
     auto link = std::make_shared<FakeLink>();
     bool accepted = false;
     MachineConfig c;
-    c.link = [&](bool accept) { return accepted = accept, link; };
+    c.link = [&](bool accept, Link*) { return accepted = accept, link; };
     Machine m(exe, c);
     auto run = [&] { return m.run(1000); };
     auto word = [&](u32 i) { return m.memory().r32(at + i * 4); };
@@ -448,6 +448,200 @@ static void testBluetooth() {
         CHECK_EQ(alone.memory().r32(at + 16), ~0u);
         CHECK_EQ(alone.memory().r32(at) >> 16, i ? 1u : 0x8019u);
     }
+}
+
+// Seven guests and one too many, without a game
+static void testCrowd() {
+    std::vector<std::shared_ptr<FakeLink>> made;
+    auto make = [&](bool waits, Link*) { return CHECK(waits), made.push_back(std::make_shared<FakeLink>()), made.back(); };
+    auto say = [](Crowd& c, const std::string& s) { return c.send(reinterpret_cast<const u8*>(s.data()), s.size()); };
+    auto hear = [](Crowd& c, size_t most = 100) {
+        u8 b[100];
+        const size_t n = c.receive(b, most);
+        return std::string(b, b + n);
+    };
+    s32 id = 0;
+    u32 sign = 0;
+    Crowd c(true, make);
+    CHECK(c.state() == Link::State::Waiting);
+    CHECK(!c.news(id, sign));
+    for (s32 i = 1; i <= 7; i++) {
+        CHECK_EQ(made.size(), size_t(i));
+        made.back()->now = Link::State::Open;
+        CHECK(c.state() == Link::State::Open);
+        CHECK_EQ(c.signs(), u32(Crowd::Joined));
+        CHECK_EQ(c.signs(), 0u);
+        CHECK(c.news(id, sign));
+        CHECK_EQ(id, i);
+        CHECK_EQ(sign, u32(Crowd::Joined));
+    }
+    CHECK_EQ(made.size(), 8u);
+    CHECK(made[7]->closed); // no room for an eighth
+
+    // To everybody, to one, to nobody
+    CHECK(say(c, "all"));
+    CHECK(c.aim(3));
+    CHECK(say(c, "you"));
+    CHECK(!c.aim(8));
+    CHECK(!c.aim(0));
+    for (int i = 0; i < 7; i++) CHECK_EQ(made[size_t(i)]->out, i == 2 ? "allyou" : "all");
+
+    // From one at a time, and everybody gets a turn
+    made[1]->in = "bbbb", made[4]->in = "ee";
+    CHECK_EQ(c.available(), 6u);
+    CHECK_EQ(hear(c, 2), "bb");
+    CHECK_EQ(c.from(), 2);
+    CHECK_EQ(hear(c), "ee");
+    CHECK_EQ(c.from(), 5);
+    CHECK_EQ(hear(c), "bb");
+    CHECK_EQ(hear(c), "");
+
+    // One is slow: the others do not get things twice, and nothing is lost.
+    c.aim(Crowd::kEverybody);
+    made[0]->full = true;
+    CHECK(c.writable());
+    const std::string big(40000, 'x');
+    for (auto& m : made) m->out.clear();
+    CHECK(say(c, big));
+    CHECK(!c.writable());
+    CHECK(!say(c, big));
+    CHECK(!say(c, big));
+    CHECK_EQ(made[1]->out.size(), 40000u);
+    made[0]->full = false;
+    c.state();
+    CHECK(say(c, "!"));
+    CHECK_EQ(made[0]->out.size(), 40001u);
+    CHECK_EQ(made[1]->out.size(), 40001u);
+
+    // One leaves, after its last words; another takes the free number.
+    made[3]->in = "bye", made[3]->now = Link::State::Closed;
+    c.state();
+    CHECK_EQ(c.signs(), 0u);
+    CHECK_EQ(hear(c), "bye");
+    c.state();
+    CHECK_EQ(c.signs(), u32(Crowd::Left));
+    CHECK(c.news(id, sign));
+    CHECK_EQ(id, 4);
+    CHECK_EQ(made.size(), 9u); // open again
+    made[8]->now = Link::State::Open;
+    c.state();
+    CHECK(c.news(id, sign));
+    CHECK_EQ(id, 4);
+    CHECK_EQ(made.size(), 10u);
+    CHECK(made[9]->closed);
+    c.dismiss(5);
+    CHECK(made[4]->closed);
+    for (auto& m : made) m->now = Link::State::Closed;
+    CHECK(c.state() == Link::State::Closed); // everybody has gone
+    int left = 0;
+    while (c.news(id, sign)) left += sign == Crowd::Left;
+    CHECK_EQ(left, 7);
+
+    // A guest knows only the host. One who finds nobody is alone.
+    std::shared_ptr<FakeLink> host;
+    auto join = [&](bool waits, Link*) { return CHECK(!waits), host = std::make_shared<FakeLink>(); };
+    Crowd guest(false, join);
+    host->now = Link::State::Open;
+    CHECK(guest.state() == Link::State::Open);
+    CHECK(guest.news(id, sign));
+    CHECK_EQ(id, 0);
+    CHECK(guest.aim(5));
+    CHECK(say(guest, "hi"));
+    CHECK_EQ(host->out, "hi");
+    guest.close();
+    CHECK(host->closed);
+    Crowd nobody(false, join);
+    host->close();
+    CHECK(nobody.state() == Link::State::Closed);
+    CHECK(Crowd(true, nullptr).state() == Link::State::Closed);
+}
+
+// The same as a game sees it
+static void testSeveral() {
+    Asm a;
+    const u32 data = a.space(128), hi = a.string("hi");
+    a.address(A::S0, data);
+    a.set(A::P0, 0);
+    a.set(A::P1, 0x8309);
+    a.call("vStreamOpen");
+    a.mov(A::S1, A::R0);
+    a.call("vStreamReady", A::S1, 0x300);
+    a.store(A::R0, A::S0, 0);
+    auto from = [&](u32 size, u32 room, u32 place) { // structure at 32, data at 48
+        a.set(A::G0, size), a.store(A::G0, A::S0, 32);
+        a.set(A::G0, 77), a.store(A::G0, A::S0, 40);
+        a.mov(A::P0, A::S1);
+        a.op(A::Add, A::P1, A::S0, 48);
+        a.set(A::P2, room);
+        a.op(A::Add, A::P3, A::S0, 32);
+        a.call("vStreamFrom");
+        a.store(A::R0, A::S0, place);
+        for (u32 i = 0; i < 2; i++) a.load(A::G0, A::S0, 36 + i * 4), a.store(A::G0, A::S0, place + 4 + i * 4);
+    };
+    from(12, 8, 64); // who has come
+    from(12, 8, 76); // what they say
+    from(8, 8, 88);  // the same without news
+    a.set(A::G0, 8), a.store(A::G0, A::S0, 32);
+    for (u32 i = 0; i < 2; i++) { // an answer to number 1, then to nobody
+        a.set(A::G0, i ? 6 : 1), a.store(A::G0, A::S0, 36);
+        a.mov(A::P0, A::S1);
+        a.address(A::P1, hi);
+        a.set(A::P2, 2);
+        a.op(A::Add, A::P3, A::S0, 32);
+        a.call("vStreamTo");
+        a.store(A::R0, A::S0, 4 + i * 4);
+    }
+    a.set(A::G0, 12), a.store(A::G0, A::S0, 32); // hang up
+    a.set(A::G0, 1), a.store(A::G0, A::S0, 36);
+    a.set(A::G0, 2), a.store(A::G0, A::S0, 40);
+    a.mov(A::P0, A::S1);
+    a.set(A::P1, 0), a.set(A::P2, 0);
+    a.op(A::Add, A::P3, A::S0, 32);
+    a.call("vStreamTo");
+    a.store(A::R0, A::S0, 12);
+    from(12, 0, 100); // it has left
+    a.word(0x46);
+    const auto exe = std::make_shared<Executable>(a.build());
+    const u32 at = Memory::kGuard + ((u32(exe->code.size()) + 0xFFF) & ~0xFFFu) + data;
+    std::vector<std::shared_ptr<FakeLink>> made;
+    MachineConfig c;
+    c.link = [&](bool, Link*) { return made.push_back(std::make_shared<FakeLink>()), made.back(); };
+    Machine m(exe, c);
+    auto run = [&] { return m.run(1000); };
+    auto word = [&](u32 byte) { return m.memory().r32(at + byte); };
+    run();
+    CHECK_EQ(made.size(), 1u);
+    CHECK_EQ(word(0), 0u);
+    made[0]->now = Link::State::Open;
+    run();
+    CHECK_EQ(word(0), 0x201u); // may write, and somebody has come
+    CHECK_EQ(word(64), 0u);
+    CHECK_EQ(word(68), 1u);
+    CHECK_EQ(word(72), 1u);
+    CHECK_EQ(word(76), 0u); // now it waits for what they say
+    made[0]->in = "abc";
+    const Bytes state = m.saveState();
+    run();
+    CHECK_EQ(word(76), 3u);
+    CHECK_EQ(word(80), 1u);
+    CHECK_EQ(word(84), 0u);
+    made[0]->in = "de";
+    CHECK(run() == Machine::Stop::Ended);
+    CHECK_EQ(word(88), 2u);
+    CHECK_EQ(word(92), 1u);
+    CHECK_EQ(word(96), 77u); // behind the end of the shorter structure
+    CHECK_EQ(word(4), 2u);
+    CHECK_EQ(made[0]->out, "hi");
+    CHECK_EQ(word(8), ~0u);
+    CHECK_EQ(word(12), 0u);
+    CHECK(made[0]->closed);
+    CHECK_EQ(word(104), 1u);
+    CHECK_EQ(word(108), 2u);
+
+    m.loadState(state); // the others are gone, and nothing hangs
+    CHECK(run() == Machine::Stop::Ended);
+    CHECK_EQ(word(76), 0u);
+    CHECK_EQ(word(80), ~0u);
 }
 
 struct FakeServer : FakeLink {
@@ -657,7 +851,7 @@ int main() {
         {"arithmetic", testArithmetic}, {"control flow", testControlFlow}, {"memory and heap", testMemoryAndHeap},
         {"strings", testStrings}, {"end of program", testTasksEndProgram}, {"missing function", testMissingFunction},
         {"loader", testLoader}, {"cipher", testCipher}, {"zip", testZip}, {"png", testPng}, {"audio", testAudio},
-        {"demo game", testDemoGame}, {"save files", testSaveFiles}, {"bluetooth", testBluetooth}, {"online", testOnline}, {"damaged states", testDamagedStates}, {"damaged games", testDamagedGames},
+        {"demo game", testDemoGame}, {"save files", testSaveFiles}, {"bluetooth", testBluetooth}, {"crowd", testCrowd}, {"several players", testSeveral}, {"online", testOnline}, {"damaged states", testDamagedStates}, {"damaged games", testDamagedGames},
     };
     return runTests(tests);
 }

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <random>
 
 namespace mpx {
 
@@ -24,10 +25,14 @@ Session::Session(const Library& library, const Game& game, Options options)
     c.clock = [this] { return clock_.load(); };
     c.vibrate = options_.vibrate;
     c.log = options_.log;
-    c.link = [this](bool waits) {
-        auto made = std::make_shared<Connection>(waits, options_.reach, options_.playerName, game_.title);
+    std::random_device random;
+    hostId_ = u64(random()) << 32 | random() | 1;
+    c.link = [this](bool waits, Link* before) {
+        auto* old = dynamic_cast<Connection*>(before);
+        auto made = old ? std::make_shared<Connection>(*old)
+                        : std::make_shared<Connection>(waits, options_.reach, options_.playerName, game_.title, waits ? hostId_ : 0);
         std::lock_guard<std::mutex> g(shared_);
-        connection_ = made;
+        connections_.push_back(made);
         return made;
     };
     if (options_.online)
@@ -55,9 +60,14 @@ std::string Session::error() const {
     return error_;
 }
 
-std::shared_ptr<Connection> Session::connection() const {
+std::vector<std::shared_ptr<Connection>> Session::connections() const {
     std::lock_guard<std::mutex> g(shared_);
-    return connection_;
+    return connections_;
+}
+
+void Session::forget(const std::shared_ptr<Connection>& c) {
+    std::lock_guard<std::mutex> g(shared_);
+    connections_.erase(std::remove(connections_.begin(), connections_.end(), c), connections_.end());
 }
 
 std::shared_ptr<Online> Session::onlineIn(std::initializer_list<Online::Step> steps) const {

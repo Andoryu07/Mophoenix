@@ -91,6 +91,7 @@ public:
     bool dialogOpen() const { return dialog_ != nullptr; }
     bool listening() const { return listening_; }
     Connection::Step connection() const { return step_; }
+    int players() const { return players_; }
     bool reaching() const { return reaching_ != nullptr; }
     const Bindings& keys() const { return keys_; }
     const Bindings& pads() const { return padKeys_; }
@@ -179,7 +180,7 @@ private:
     std::string serversFile() const { return library_.root() + "/servers.txt"; }
     void giveUp();
     bool waiting() const { return reaching_ || step_ == Connection::Step::Waiting || step_ == Connection::Step::Connecting; }
-    bool together() const { return step_ == Connection::Step::Open; }
+    bool together() const { return players_ > 0; }
     int dots() const; // 1 to 3, by the time
     void toggleFullscreen();
     void sync(); // tells the game what it may hear and whether it runs
@@ -209,7 +210,9 @@ private:
     int tabKey_ = 0;     // the code of Tab, which plays fast
     bool listening_ = false, userPaused_ = false, minimised_ = false, padConnected_ = false;
     std::set<int> down_, pads_;
-    std::shared_ptr<Connection> connection_; // of the running game
+    std::shared_ptr<Connection> connection_; // the one that matters most, of the running game
+    std::vector<std::pair<std::shared_ptr<Connection>, Connection::Step>> seen_; // all of them
+    int players_ = 0; // who are connected
     Connection::Step step_ = Connection::Step::Closed;
     int shownDots_ = 0;
     std::shared_ptr<Online> reaching_; // takes a while to connect, or waits

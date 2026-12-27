@@ -9,6 +9,7 @@
 #include "cpu.h"
 #include "gfx.h"
 #include "gfx3d.h"
+#include "crowd.h"
 #include "link.h"
 #include "vmgp.h"
 
@@ -49,7 +50,7 @@ struct MachineConfig {
     std::function<void(int)> vibrate;        // milliseconds, 0 = stop
     // Bluetooth and infrared: waits for another phone, or looks for one.
     // Without it, games are told that the phone has neither.
-    std::function<std::shared_ptr<Link>(bool accept)> link;
+    std::function<std::shared_ptr<Link>(bool accept, Link* before)> link; // see Crowd
     // Connections over the internet; games without it are told that there is none.
     std::function<std::shared_ptr<Link>(const OnlineRequest&)> online;
 };
@@ -137,6 +138,7 @@ private:
         bool writable = false, dirty = false;
         u32 mode = 0;
         bool remote = false;        // leads to another phone or a server
+        std::shared_ptr<Crowd> crowd; // the same as the link when it leads to several phones
         std::shared_ptr<Link> link; // null after loading a state: the other side is gone
     };
     enum StreamMode : u32 {
@@ -153,6 +155,7 @@ private:
         TypeInfrared = 4,
         TypeResource = 7,
         TypeWeb = 8,
+        TypeSeveral = 9, // Bluetooth, too
     };
     s32 openStream(const std::string& name, u32 mode);
     void flush(Stream& s);
@@ -161,7 +164,7 @@ private:
     bool loadSave(const std::string& file, Bytes& out);
     // A call that stops the game until the other side does something
     struct Wait {
-        enum What : u32 { Nothing, Open, Read, Write, ReadFrom, Answer, Headers } what = Nothing;
+        enum What : u32 { Nothing, Open, Read, Write, ReadFrom, Answer, Headers, News } what = Nothing;
         s32 handle = 0;
         u32 address = 0, size = 0;
     };

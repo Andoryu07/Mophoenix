@@ -374,7 +374,8 @@ static void testTogether() {
     hold(one, 13, 150);
     int place = -1; // in the list, which other tests may be in as well
     CHECK(until([&] {
-        const auto c = one.ui->session()->connection();
+        const auto all = one.ui->session()->connections();
+        const auto c = all.empty() ? nullptr : all.back();
         const std::vector<Player> found = c ? c->players() : std::vector<Player>();
         for (size_t i = 0; i < found.size(); i++)
             if (found[i].game == "Twin Paddles") place = int(i);

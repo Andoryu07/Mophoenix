@@ -136,6 +136,7 @@ void Frontend::drawStatus(Painter& p) {
     int left = 40;
     if (padConnected_) p.icon(left + 2, 4, Icon::Gamepad, t.back), left += 21;
     if (together()) p.icon(left + 2, 2, Icon::Bluetooth, t.back), left += 13;
+    if (players_ > 1) p.text(left, 1, std::to_string(players_ + 1), t.back), left += 10; // all of them, with this one
     if (online_) p.icon(left + 2, 2, Icon::Globe, t.back), left += 15;
 
     int right = p.s.width - 4;
@@ -935,6 +936,8 @@ void Frontend::leaveGame() {
     }
     session_.reset();
     connection_.reset();
+    seen_.clear();
+    players_ = 0;
     reaching_.reset();
     online_ = false;
     step_ = Connection::Step::Closed;
@@ -969,25 +972,43 @@ void Frontend::togglePause() {
 
 int Frontend::dots() const { return 1 + int(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count() / 400 % 3); }
 
-// Shows what the game's connection to the second player needs or says.
+// Shows what the game's connections to other players need or say.
 void Frontend::watchConnection() {
     using Step = Connection::Step;
-    const std::shared_ptr<Connection> now = session_ ? session_->connection() : nullptr;
-    const Step before = now == connection_ ? step_ : Step::Closed;
-    const bool fresh = now != connection_;
-    connection_ = now;
-    step_ = now ? now->step() : Step::Closed;
+    std::vector<std::pair<std::shared_ptr<Connection>, Step>> now;
+    if (session_)
+        for (auto& c : session_->connections()) now.push_back({c, c->step()});
+    // The one in front is still looking for its partner; the game waits for it.
+    std::shared_ptr<Connection> front;
+    int players = 0;
+    for (auto& c : now) {
+        const bool looking = c.second != Step::Open && c.second != Step::Closed;
+        if (c.second == Step::Open) players++;
+        if (looking ? !c.first->quiet() : c.second == Step::Open && (!front || front->step() == Step::Open)) front = c.first;
+    }
+    bool changed = players != players_;
+    players_ = players;
+    for (auto& c : now) {
+        const auto old = std::find_if(seen_.begin(), seen_.end(), [&](const auto& o) { return o.first == c.first; });
+        if (old != seen_.end() && old->second == c.second) continue;
+        changed = true;
+        const std::string name = "“" + c.first->partner() + "”";
+        if (c.second == Step::Open) toast(players > 1 || c.first->quiet() ? name + " has joined" : "Playing with " + name);
+        if (c.second != Step::Closed) continue;
+        if (c.first->left()) toast(players ? name + " has left" : "The other player has left");
+        if (!c.first->problem().empty() && !c.first->quiet()) toast(c.first->problem());
+        session_->forget(c.first);
+    }
+    const bool fresh = front != connection_;
+    seen_ = std::move(now);
+    connection_ = front;
+    step_ = front ? front->step() : Step::Closed;
     if (step_ == Step::Searching) {
         const bool open = std::any_of(menus_.begin(), menus_.end(), [](const Menu& m) { return m.players; });
         if (fresh) choosePlayer();
         else if (!open) giveUp();
     }
-    if (step_ != before || (fresh && now)) {
-        if (step_ == Step::Open) toast("Playing with “" + now->partner() + "”");
-        if (step_ == Step::Closed && now->left()) toast("The other player has left");
-        if (step_ == Step::Closed && !now->problem().empty()) toast(now->problem());
-        sync();
-    }
+    if (changed || fresh) sync();
     if ((waiting() || step_ == Step::Searching) && dots() != shownDots_) shownDots_ = dots(), redraw();
 }
 
