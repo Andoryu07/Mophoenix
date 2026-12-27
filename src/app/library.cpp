@@ -54,7 +54,7 @@ static std::string titleFromFile(const std::string& file) {
 }
 
 Library::Library(std::string root) : root_(std::move(root)) {
-    for (const char* d : {"/games", "/saves", "/states", "/pictures", "/screenshots"}) makeDirs(root_ + d);
+    for (const char* d : {"/games", "/saves", "/states", "/pictures", "/screenshots", "/reports"}) makeDirs(root_ + d);
     refresh();
 }
 

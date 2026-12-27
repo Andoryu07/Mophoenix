@@ -13,6 +13,11 @@ namespace mpx {
 namespace {
 constexpr int kStatusHeight = 14, kSoftHeight = 17, kRow = 26, kItem = 15;
 constexpr char kPage[] = "https://github.com/Andoryu07/Mophoenix";
+#ifdef _WIN32
+constexpr char kSystem[] = "Windows";
+#else
+constexpr char kSystem[] = "Linux";
+#endif
 
 std::tm localTime() {
     const std::time_t now = std::time(nullptr);
@@ -354,8 +359,8 @@ void Frontend::drawGame(Painter& p, const Box& area) {
     if (status != Session::Status::Running) {
         const bool failed = status == Session::Status::Failed;
         const int w = std::min(230, area.w - 16);
-        std::vector<std::string> lines = Painter::wrap(failed ? session_->error() : "Enter plays it again, Esc goes back to the library.", w - 16);
-        if (lines.size() > 6) lines.resize(6);
+        std::vector<std::string> lines = Painter::wrap(failed ? session_->error() + "\n\nYou can report this in the menu." : "Enter plays it again, Esc goes back to the library.", w - 16);
+        if (lines.size() > 9) lines.resize(9);
         const int h = 14 + 10 + int(lines.size()) * 12;
         const Box b = {(area.w - w) / 2, cy - h / 2, w, h};
         p.popup(b, failed ? "The game stopped working" : "The game has ended");
@@ -769,7 +774,8 @@ void Frontend::mainMenu() {
         v.push_back({Icon::Full, "Full screen", "F11", false, false, [this] { toggleFullscreen(); }});
         if (!session_) v.push_back({Icon::Folder, "Open games folder", "", false, false, [this] { host_.openFolder(library_.gamesDir()); }});
         v.push_back({Icon::Folder, "Open screenshots", "", false, false, [this] { host_.openFolder(library_.screenshotDir()); }});
-        v.push_back({Icon::Info, "About", "", false, false, [this] { about(); }});
+        if (session_) v.push_back({Icon::Warning, "Report a problem", "", false, false, [this] { askReport(); }});
+        else v.push_back({Icon::Info, "About", "", false, false, [this] { about(); }});
         return v;
     });
 }
@@ -950,13 +956,13 @@ void Frontend::leaveGame() {
     step_ = Connection::Step::Closed;
     view_ = View::Library;
     down_.clear();
+    pen_ = false;
     host_.setTitle("");
     redraw();
 }
 
 void Frontend::sync() {
     if (session_) {
-    pen_ = false;
         const bool playing = view_ == View::Game && menus_.empty() && !dialog_;
         const bool pause = userPaused_ || minimised_ || !playing;
         Input in;
@@ -964,16 +970,16 @@ void Frontend::sync() {
         if (playing) {
             keys_.apply(down_, in);
             padKeys_.apply(pads_, in);
+            if (pen_) in.buttons |= BtnPen;
             fast = !together() && ((down_.count(tabKey_) && keys_.owner(tabKey_) < 0) || (pads_.count(PadRT) && padKeys_.owner(PadRT) < 0));
         }
+        in.penX = penX_, in.penY = penY_;
         session_->setInput(in);
         session_->setFast(fast);
         if (session_->paused() != pause && session_->status() == Session::Status::Running) session_->setPaused(pause);
     }
-            if (pen_) in.buttons |= BtnPen;
     redraw();
 }
-        in.penX = penX_, in.penY = penY_;
 
 void Frontend::togglePause() {
     if (session_ && session_->status() == Session::Status::Running) userPaused_ = !userPaused_;
@@ -1112,6 +1118,25 @@ void Frontend::screenshot() {
     toast(writeFile(file, png.data(), png.size()) ? "Screenshot saved" : "The screenshot could not be saved");
 }
 
+void Frontend::askReport() {
+    ask({Icon::Warning, "Report a problem",
+         "Mophoenix saves two files: one with details about this game and what went wrong, and the picture you see now. The game itself is not in them.\n\nNothing is sent.", "Save", "Cancel",
+         [this] { saveReport(); }});
+}
+
+void Frontend::saveReport() {
+    if (!session_) return;
+    const std::string stem = library_.reportDir() + "/" + safeFileName(session_->game().title + format(" %Y-%m-%d %H-%M-%S"));
+    const std::string text = "Mophoenix " + version_ + ", " + kSystem + "\n" + session_->report() + "\nWhat did you do, and what did you expect?\n\n";
+    const Picture p = session_->picture();
+    const Bytes png = encodePng(p.pixels.data(), p.width, p.height, 2);
+    if (!writeFile(stem + ".txt", reinterpret_cast<const u8*>(text.data()), text.size()) || !writeFile(stem + ".png", png.data(), png.size()))
+        return problem("The report could not be saved.");
+    ask({Icon::Warning, "Report saved", "Look through the text first if you like. Then open the project page, which needs a GitHub account, and drop both files there. Please do not attach the game.",
+         "Project page", "Close", [this] { host_.openPage(std::string(kPage) + "/issues/new"); }});
+    host_.showFile(stem + ".txt");
+}
+
 void Frontend::toggleFullscreen() {
     host_.setFullscreen(!host_.fullscreen());
     if (host_.fullscreen() && view_ == View::Game) toast("Esc or F11 leaves full screen, F3 opens the menu");
@@ -1164,6 +1189,7 @@ void Frontend::keyUp(int code) {
 
 void Frontend::releaseKeys() {
     down_.clear();
+    pen_ = false;
     sync();
 }
 
@@ -1189,38 +1215,12 @@ void Frontend::setPads(const std::set<int>& pads, bool connected) {
     if (waiting()) return pressed(PadB) || pressed(PadBack) ? giveUp() : void();
     if (pressed(PadStart) && padKeys_.owner(PadStart) < 0) togglePause();
     if (pressed(PadBack) && padKeys_.owner(PadBack) < 0) leaveGame();
-    pen_ = false;
 }
 
 const Frontend::Hot* Frontend::hotAt(int x, int y) const {
     for (auto h = hots_.rbegin(); h != hots_.rend(); ++h)
         if (h->box.has(x, y)) return &*h;
     return nullptr;
-}
-
-void Frontend::mouseMove(int x, int y) {
-    if (x == mouseX_ && y == mouseY_) return;
-    mouseX_ = x, mouseY_ = y;
-    if (!menus_.empty() && !dialog_) { // the bar follows the mouse
-        Menu& m = menus_.back();
-        const int count = int(m.items().size());
-        for (size_t i = 0; i < hots_.size() && int(i) < count - m.first; i++)
-            if (hots_[i].box.h == kItem && hots_[i].box.has(x, y)) m.selected = m.first + int(i);
-    }
-    redraw();
-}
-
-void Frontend::click(int x, int y) {
-    mouseX_ = x, mouseY_ = y;
-    if (const Hot* h = hotAt(x, y)) {
-        const Action0 run = h->left;
-        if (run) run();
-    } else if (!menus_.empty()) {
-        closeMenus();
-    } else {
-        listening_ = false;
-    }
-    redraw();
 }
 
 // Is there a phone with a pen, and is this on its screen?
@@ -1246,9 +1246,34 @@ void Frontend::release() {
     if (pen_) pen_ = false, sync();
 }
 
+void Frontend::mouseMove(int x, int y) {
+    if (x == mouseX_ && y == mouseY_) return;
+    if (pen_ && (x != -1 || y != -1)) movePen(x, y);
+    mouseX_ = x, mouseY_ = y;
+    if (!menus_.empty() && !dialog_) { // the bar follows the mouse
+        Menu& m = menus_.back();
+        const int count = int(m.items().size());
+        for (size_t i = 0; i < hots_.size() && int(i) < count - m.first; i++)
+            if (hots_[i].box.h == kItem && hots_[i].box.has(x, y)) m.selected = m.first + int(i);
+    }
+    redraw();
+}
+
+void Frontend::click(int x, int y) {
+    mouseX_ = x, mouseY_ = y;
+    if (const Hot* h = hotAt(x, y)) {
+        const Action0 run = h->left;
+        if (run) run();
+    } else if (!menus_.empty()) {
+        closeMenus();
+    } else {
+        listening_ = false;
+    }
+    redraw();
+}
+
 void Frontend::rightClick(int x, int y) {
     mouseX_ = x, mouseY_ = y;
-    if (pen_ && (x != -1 || y != -1)) movePen(x, y);
     if (dialog_) return;
     if (!menus_.empty()) return back();
     const Hot* h = hotAt(x, y);

@@ -1,5 +1,7 @@
 #include "session.h"
 
+#include "report.h"
+
 #include <algorithm>
 #include <chrono>
 #include <random>
@@ -24,7 +26,11 @@ Session::Session(const Library& library, const Game& game, Options options)
     c.gameDir = library.gamesDir();
     c.clock = [this] { return clock_.load(); };
     c.vibrate = options_.vibrate;
-    c.log = options_.log;
+    c.log = [this](const std::string& s) {
+        said_.push_back(std::to_string(clock_ / 1000) + " s: " + s.substr(0, 300));
+        if (said_.size() > 200) said_.pop_front();
+        if (options_.log) options_.log(s);
+    };
     std::random_device random;
     hostId_ = u64(random()) << 32 | random() | 1;
     c.link = [this](bool waits, Link* before) {
@@ -58,6 +64,16 @@ Session::~Session() {
 std::string Session::error() const {
     std::lock_guard<std::mutex> g(shared_);
     return error_;
+}
+
+std::string Session::report() {
+    std::lock_guard<std::mutex> g(machineLock_);
+    static const char* const names[] = {"running", "ended", "stopped working"};
+    std::string s = std::string("State: ") + names[int(status_.load())] + " after " + std::to_string(clock_ / 1000) + " s\n";
+    if (const std::string e = error(); !e.empty()) s += "Error: " + e + "\n";
+    s += describe(game_, *machine_) + "Speed limit: " + std::to_string(maxFps_) + " fps\n\nWhat happened:\n";
+    for (const std::string& line : said_) s += line + "\n";
+    return s + (said_.empty() ? "nothing special\n" : "");
 }
 
 std::vector<std::shared_ptr<Connection>> Session::connections() const {

@@ -1,6 +1,7 @@
 // A running game: the emulator on its own thread, paced to real time.
 #pragma once
 #include <atomic>
+#include <deque>
 #include <mutex>
 #include <set>
 #include <thread>
@@ -36,6 +37,7 @@ public:
     enum class Status { Running, Ended, Failed };
     Status status() const { return status_; }
     std::string error() const;
+    std::string report(); // about this game, for when it does not work
 
     const Game& game() const { return game_; }
     Picture picture() const;
@@ -65,8 +67,9 @@ private:
     const Game game_;
     const std::string stateFile_;
     Options options_;
+    std::mutex machineLock_; // guards the machine and what it has said
+    std::deque<std::string> said_;
     std::unique_ptr<Machine> machine_;
-    std::mutex machineLock_;
     std::atomic<u32> clock_{0};
 
     mutable std::mutex shared_; // guards the fields up to refused_

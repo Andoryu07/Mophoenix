@@ -39,6 +39,7 @@ public:
     std::string gamesDir() const { return root_ + "/games"; }
     std::string saveDir(const Game& g) const { return root_ + "/saves/" + g.id; }
     std::string stateFile(const Game& g) const { return root_ + "/states/" + g.id + ".state"; }
+    std::string reportDir() const { return root_ + "/reports"; }
     std::string screenshotDir() const { return root_ + "/screenshots"; }
 
     void storePicture(const Game& g, const Picture& p) const;

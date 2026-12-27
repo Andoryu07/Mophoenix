@@ -176,6 +176,8 @@ private:
     void about();
     void saveState(bool load);
     void screenshot();
+    void askReport();
+    void saveReport();
     void togglePause();
     void watchConnection();
     void choosePlayer();
@@ -209,11 +211,11 @@ private:
     std::vector<Hot> hots_;
     std::map<std::string, Thumb> thumbs_;
     int mouseX_ = -1, mouseY_ = -1;
-    bool covered_ = false; // something in front takes the mouse
-    int selected_ = 0, first_ = 0, rows_ = 1;
     struct { double x, y, w, h; } place_ = {};
     bool pen_ = false;
     int penX_ = 0, penY_ = 0;
+    bool covered_ = false; // something in front takes the mouse
+    int selected_ = 0, first_ = 0, rows_ = 1;
     int chosen_ = -1;    // button picked in the controls screen
     int tabKey_ = 0;     // the code of Tab, which plays fast
     bool listening_ = false, userPaused_ = false, minimised_ = false, padConnected_ = false;

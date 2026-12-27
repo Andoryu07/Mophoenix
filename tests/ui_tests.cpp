@@ -12,6 +12,7 @@
 #include "web_server.h" // last: some systems make macros of names like htonl
 
 using namespace mpx;
+using A = Asm;
 
 static const char* const kHome = "test-ui";
 static std::string g_pictures;
@@ -62,7 +63,14 @@ struct Fixture {
         ui = std::make_unique<Frontend>(host, home, keyboard(), "1.2.3");
     }
     void addGame(const char* name, const Bytes& data) { ui->library().addFile(name, data), draw(); }
-    const Frontend::Frame& draw() { return ui->draw(w, h); }
+    const Frontend::Frame& draw() {
+        const Frontend::Frame& f = ui->draw(w, h);
+        if (f.hasGame) { // where shot() puts it
+            const int k = std::max(1, std::min(f.area.w / f.game.width, f.area.h / f.game.height)), gw = f.game.width * k, gh = f.game.height * k;
+            ui->placeGame(f.area.x + (f.area.w - gw) / 2, f.area.y + (f.area.h - gh) / 2, gw, gh);
+        }
+        return f;
+    }
     void key(Nav nav, int code = 5000) { draw(), ui->keyDown(code, nav, false), ui->keyUp(code), draw(); }
     void click(int x, int y) { draw(), ui->mouseMove(x, y), ui->click(x, y), draw(); }
     void shot(const std::string& name) {
@@ -400,6 +408,94 @@ static void testTogether() {
     one.shot("player-left");
 }
 
+// A phone with a pen: the mouse draws on its screen.
+static void testPen() {
+    Asm a;
+    a.label("loop");
+    a.call("vGetButtonData");
+    a.op(A::And, A::G0, A::R0, u32(BtnPen));
+    a.jumpIf(A::Eq, A::G0, A::ZERO, "up");
+    a.call("vGetPointerPos");
+    a.mov(A::S1, A::R0);
+    a.call("vSetForeColor", 0x8000001Fu);
+    a.op(A::And, A::P0, A::S1, 0xFFFF);
+    a.op(A::Shr, A::P1, A::S1, 16);
+    a.call("vPlot");
+    a.label("up");
+    a.call("vFlipScreen", 1u);
+    a.jump("loop");
+    Fixture t;
+    const std::string id = t.ui->library().addFile("Draw.mpn", a.build());
+    auto dots = [&] {
+        const Picture p = t.ui->session()->picture();
+        std::vector<std::pair<int, int>> v;
+        for (int y = 0; y < p.height; y++)
+            for (int x = 0; x < p.width; x++)
+                if (p.pixels[size_t(y * p.width + x)] != p.pixels.back()) v.push_back({x, y});
+        return v;
+    };
+    using Dots = std::vector<std::pair<int, int>>;
+    auto rest = [] { std::this_thread::sleep_for(std::chrono::milliseconds(200)); };
+    for (int device : {2, 4}) {
+        const bool pen = device == 4;
+        t.ui->settings().set("device." + id, device);
+        t.ui->play(id);
+        const Frontend::Frame& f = t.draw();
+        const int k = std::max(1, std::min(f.area.w / f.game.width, f.area.h / f.game.height));
+        const int left = f.area.x + (f.area.w - f.game.width * k) / 2, top = f.area.y + (f.area.h - f.game.height * k) / 2;
+        t.ui->press(left + 30 * k, top + 50 * k), rest();
+        CHECK(waitFor([&] { return dots() == (pen ? Dots{{30, 50}} : Dots{}); }));
+        t.ui->mouseMove(left - 20, top + 60 * k), rest(); // held, it stops at the edge
+        CHECK(waitFor([&] { return dots() == (pen ? Dots{{30, 50}, {0, 60}} : Dots{}); }));
+        t.ui->release(), t.ui->mouseMove(left + 9 * k, top + 9 * k), rest();
+        CHECK_EQ(dots().size(), size_t(pen ? 2 : 0));
+        t.ui->press(left - 5, top + 5), rest(); // beside the screen
+        CHECK_EQ(dots().size(), size_t(pen ? 2 : 0));
+        t.ui->doubleClick(left + 5, top + 5); // two quick taps
+        CHECK_EQ(t.host.full, !pen);
+        t.host.full = false;
+        t.key(Nav::F3);
+        t.ui->press(left + 5, top + 5);
+        t.key(Nav::Esc), rest();
+        CHECK_EQ(dots().size(), size_t(pen ? 2 : 0));
+        t.ui->leaveGame();
+    }
+}
+
+static void testReport() {
+    Asm a;
+    a.call("vNobodyKnowsThis");
+    a.call("vFlipScreen", 1u);
+    a.set(A::RA, 0xEE); // returns to nowhere
+    a.enter(0);
+    a.leave(0);
+    Fixture t;
+    t.ui->play(t.ui->library().addFile("Bad.mpn", a.build()));
+    CHECK(waitFor([&] { return t.ui->session()->status() != Session::Status::Running; }));
+    CHECK(t.ui->session()->status() == Session::Status::Failed);
+    t.shot("failed");
+    t.key(Nav::F3);
+    t.shot("menu-failed");
+    t.key(Nav::End), t.key(Nav::Enter);
+    CHECK(t.ui->dialogOpen());
+    t.shot("report");
+    CHECK(std::filesystem::is_empty(std::string(kHome) + "/reports")); // not before the answer
+    t.key(Nav::Enter);
+    t.shot("report-saved");
+    CHECK(t.ui->dialogOpen());
+    Bytes b;
+    CHECK(readFile(t.host.opened, b));
+    const std::string text(b.begin(), b.end());
+    if (!g_pictures.empty()) std::cout << text;
+    for (const char* s : {"Mophoenix 1.2.3", "Game: Bad", "stopped working", "Error: ", "Phone: Sony Ericsson T610", "Functions missing and used: vNobodyKnowsThis", "Function not implemented"})
+        CHECK(text.find(s) != std::string::npos);
+    CHECK(text.find(computerName()) == std::string::npos);
+    CHECK(fileExists(t.host.opened.substr(0, t.host.opened.size() - 4) + ".png"));
+    t.key(Nav::Enter);
+    CHECK(t.host.opened.find("/issues/new") != std::string::npos);
+    CHECK(!t.ui->dialogOpen());
+}
+
 // Four complete programs, one host and three guests
 static void testParty() {
     using Step = Connection::Step;
@@ -462,7 +558,6 @@ static void testParty() {
 
 // Asks for a web page again and again, and shows a frame after each.
 static Bytes onlineGame(const std::string& address) {
-    using A = Asm;
     Asm a;
     const u32 url = a.string(address), result = a.bytes({16, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0});
     a.label("again");
@@ -568,7 +663,7 @@ static void testOnline() {
 int main(int argc, char** argv) {
     if (argc > 1) g_pictures = argv[1];
     const std::pair<const char*, void (*)()> tests[] = {
-        {"font", testFont}, {"library", testLibrary}, {"menus", testMenus}, {"game", testGame}, {"controls", testControls}, {"sizes", testSizes}, {"together", testTogether}, {"party", testParty}, {"online", testOnline},
+        {"font", testFont}, {"library", testLibrary}, {"menus", testMenus}, {"game", testGame}, {"controls", testControls}, {"sizes", testSizes}, {"together", testTogether}, {"party", testParty}, {"pen", testPen}, {"report", testReport}, {"online", testOnline},
     };
     return runTests(tests);
 }
