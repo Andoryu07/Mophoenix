@@ -86,7 +86,7 @@ Some games fetch or send high scores, or play against others through a server. M
 | Installers for Symbian (`.sis`) and Pocket PC (`.cab`) | New in 0.6.0. The game is taken out, nothing in the installer is run. Tried only with installers made for testing so far |
 | Installers for Symbian 9 and later, and `.exe` installers | No |
 | Two players over Bluetooth or infrared | New in 0.7.0. Between two copies of Mophoenix, see [Playing together](#playing-together). Tried only with our own small game so far, not with real ones |
-| Online features (TCP, UDP and web requests) | New. See [Online games](#online-games). Tried only with test servers so far, not with real games |
+| Online features (TCP, UDP and web requests) | New in 0.8.0. See [Online games](#online-games). Tried only with test servers so far, not with real games |
 | Games for more than two over Bluetooth, text messages (SMS) | No |
 
 This is a young project that has been tried with few commercial games so far. Reports are welcome.
