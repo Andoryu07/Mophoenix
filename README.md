@@ -13,7 +13,7 @@ mophun was a game platform for phones such as the Sony Ericsson T300, T310 and T
 ## Getting started on Windows
 
 1. Download `Mophoenix-Setup-….exe` from the [latest release](https://github.com/Andoryu07/Mophoenix/releases/latest) and run it. It needs Windows 10 or 11 and no administrator rights. The setup is not signed, so Windows may warn about an unknown publisher: choose **More info**, then **Run anyway**.
-2. Start Mophoenix. Two small free games are there to try: Star Catcher, and Twin Paddles for two players.
+2. Start Mophoenix. Three small free games are there to try: Star Catcher, Twin Paddles for two players and Treasure Rush for up to eight.
 3. Drop your own `.mpn` files into the window. Archives (`.zip`) and phone installers (`.sis`, `.cab`) with games inside work too. Click a game to pick it, and once more to play.
 
 Mophoenix comes without commercial games. Please use games that you own.
@@ -45,18 +45,19 @@ The bar at the bottom always shows which keys do something. In menus, use the ar
 
 ## Playing together
 
-Games with a Bluetooth or infrared mode for two players work between two copies of Mophoenix. They connect over the local network, so no Bluetooth adapter is needed.
+Games with a Bluetooth or infrared mode work between two copies of Mophoenix, or up to eight if the game is made for more than two players. They connect over the local network, so no Bluetooth adapter is needed.
 
-1. Both players start the same game, on two computers in the same network or in two Mophoenix windows on one computer.
-2. One player lets the game wait for the other. Games call this server, host or similar.
-3. The other player chooses to join in the game, and picks the first one from the list that appears.
+1. All players start the same game, on computers in the same network or in several Mophoenix windows on one computer.
+2. One player lets the game wait for the others. Games call this server, host or similar.
+3. The others choose to join in the game, and pick the first one from the list that appears.
 
 - **Windows may ask about the firewall** the first time you wait for a player. Allow it, or the other computer cannot reach you. If the computers do not find each other, check there that Mophoenix may use the kind of network you are in, private or public.
 - To play on one computer only, choose **Menu → Play together → This computer only** in the library. Windows does not ask then.
-- Mophoenix listens on the network only while a game waits for a player. Others who search see the name of your computer and of the game. The connection is not encrypted, so use it in networks you trust.
-- Save states and fast forward are off while two play together.
+- Mophoenix listens on the network only while a game waits for players. A game for more than two goes on waiting while you play, until eight are together, so that others can join later. Others who search see the name of your computer and of the game. The connection is not encrypted, so use it in networks you trust.
+- In a game for more than two, everybody is connected to the player who waited. When that one leaves, the game ends for all.
+- Save states and fast forward are off while you play together.
 
-To try it, use Twin Paddles. Connecting to real phones or over the internet is not possible.
+To try it, use Twin Paddles, or Treasure Rush for more than two. Connecting to real phones or over the internet is not possible.
 
 ## Online games
 
@@ -87,7 +88,8 @@ Some games fetch or send high scores, or play against others through a server. M
 | Installers for Symbian 9 and later, and `.exe` installers | No |
 | Two players over Bluetooth or infrared | New in 0.7.0. Between two copies of Mophoenix, see [Playing together](#playing-together). Tried only with our own small game so far, not with real ones |
 | Online features (TCP, UDP and web requests) | New in 0.8.0. See [Online games](#online-games). Tried only with test servers so far, not with real games |
-| Games for more than two over Bluetooth, text messages (SMS) | No |
+| Up to eight players over Bluetooth | New. How phones did this is not documented, so it is partly a guess. Works with our own small game, real ones may behave differently. If you know a game that uses it, please open an issue |
+| Text messages (SMS) | No |
 
 This is a young project that has been tried with few commercial games so far. Reports are welcome.
 
